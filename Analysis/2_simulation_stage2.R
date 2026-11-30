@@ -82,12 +82,12 @@
                                         "_pos", pos.pt, "_u", u,
                                         "_scenario", scenario, "_s", s, ".Rdata"))
 
-  ## Template: the colorectal strata object, whichever copy this checkout has.
-  template <- c("./Simulation/Data/CRC.Rdata", "./CRC_analysis/Data/CRC_strata.Rdata")
-  template <- template[file.exists(template)]
-  if (!length(template)) stop("no CRC template found under ./Data/")
-  load(template[1])
-  message("template: ", template[1], " | method: ", method)
+  ## Template: the 26 colorectal strata of the real-data analysis (260 species),
+  ## written by Analysis/0_preprocessing.R in the layout these scripts read.
+  template <- "./Simulation/Data/CRC_template_260.Rdata"
+  if (!file.exists(template)) stop("no template at ", template, "; run Analysis/0_preprocessing.R first")
+  load(template)
+  message("template: ", template, " | method: ", method)
 
 #================ Melody-test one data simulation ================#
   
@@ -334,12 +334,9 @@
                                              correct = "tune")
   
   ## SMESH model
-  source("./utility/SMESH.R")
+  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
   
-  SMESH_fit <- smesh.meta.summary(summary.stats = summary.stat.obj, 
-                                 nperm = 5,
-                                 doc = "./",
-                                 verbose = TRUE)
+  SMESH_fit <- smesh_fit(summary.stats = summary.stat.obj, nstart = 5, verbose = TRUE)
   
   ## ---- summarize the results
     },
@@ -392,12 +389,9 @@
     ancombc.sums[[d]] <- list(est = AA.est, stderr = AA.std, n = ncol(data.tmp))
   }
   
-  source("./utility/SMESH.R")
+  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
   
-  SMESH_fit <-  smesh.meta.summary(summary.stats = ancombc.sums, 
-                                    nperm = 5,
-                                    doc = "./",
-                                    verbose = FALSE)
+  SMESH_fit <- smesh_fit(summary.stats = ancombc.sums, nstart = 5, verbose = FALSE)
 
   ## ---- summarize the results
     },
@@ -445,12 +439,9 @@
     Linda.sums[[d]] <- list(est = AA.est, stderr = AA.std, n = ncol(data.tmp))
   }
   
-  source("./utility/SMESH.R")
+  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
   
-  SMESH_fit <-  smesh.meta.summary(summary.stats = Linda.sums,  
-                                     nperm = 5,
-                                     doc = "./",
-                                     verbose = FALSE)
+  SMESH_fit <- smesh_fit(summary.stats = Linda.sums, nstart = 5, verbose = FALSE)
   
   ## ---- summarize the results
     },
@@ -507,12 +498,9 @@
     MaAsLin3.sums[[d]] <- list(est = AA.est, stderr = AA.std, n = ncol(data.tmp))
   }
   
-  source("./utility/SMESH.R")
+  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
   
-  SMESH_fit <-  smesh.meta.summary(summary.stats = MaAsLin3.sums,
-                                       nperm = 5,
-                                       doc = "./",
-                                       verbose = FALSE)
+  SMESH_fit <- smesh_fit(summary.stats = MaAsLin3.sums, nstart = 5, verbose = FALSE)
   
   ## ---- summarize the results
     },

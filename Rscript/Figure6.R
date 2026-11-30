@@ -313,14 +313,14 @@
   load(loso_file("SHC", 100));  shier_tab <- tab   # cluster / study data frame
   load(loso_file("SKM", 100));  skm_tab   <- tab
   load(loso_file("ANCOMBC2", 100))                 # ANCOMBC2_model
-  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
   load(loso_file("LinDA", 100))                    # LinDA_model
+  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
 
   shier_tab$study <- relabel_study(shier_tab$study)
   skm_tab$study   <- relabel_study(skm_tab$study)
   ANCOMBC2_model  <- relabel_model(ANCOMBC2_model)
-  MaAsLin2_model  <- relabel_model(MaAsLin2_model)
   LinDA_model     <- relabel_model(LinDA_model)
+  MaAsLin2_model  <- relabel_model(MaAsLin2_model)
 
   g_D <- plot.cluster(
     x            = rev(cluster_order),   # plot.cluster relabels G..1 along this
@@ -349,10 +349,8 @@
 # =============================================================================
 #  Panel E - shared vs context-dependent signatures across methods
 # =============================================================================
-#  Reads the same fits as Panel D.  The previous version of this script pulled
-#  ANCOMBC2 / LinDA / MaAsLin3 from CRC_loso_v2, which is a different feature
-#  space (379 vs 274 taxa) from the assignments drawn in Panel D; point
-#  `loso_dir` at CRC_loso_v2 above to go back to that.
+#  Reads the same fits as Panel D, so the signatures counted here belong to the
+#  assignments drawn there.
 
   load(file.path(model_dir, "SHC_FE_G2.Rdata"));    SHC_detect <- detect.signal
   load(file.path(model_dir, "SKMean_FE_G2.Rdata")); SKM_detect <- detect.signal
@@ -366,8 +364,8 @@
   method_mu <- list(
     "SMESH-PALM"     = SMESH_model$disease$mu,
     "SMESH-ANCOMBC2" = ANCOMBC2_model$disease$mu,
-    "SMESH-MaAsLin3" = MaAsLin2_model$disease$mu,
     "SMESH-LinDA"    = LinDA_model$disease$mu,
+    "SMESH-MaAsLin3" = MaAsLin2_model$disease$mu,
     "SKM+FE"         = SKM_detect,
     "SHC+FE"         = SHC_detect
   )

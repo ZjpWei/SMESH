@@ -2,7 +2,8 @@
 #   Make_TableS1.R  --  regenerate Supplementary Table S1 (pan-disease studies)
 # =============================================================================
 #  One row per study-disease case-control comparison actually used in the
-#  pan-disease analysis (32 rows over 26 projects, 12 diseases).
+#  pan-disease analysis (30 rows over 26 projects, 12 diseases).  A project's
+#  controls are divided between its diseases, so no control appears in two rows.
 #
 #  Columns follow the existing Table S1 layout:
 #    Disease type | Project ID | Assay type | Adjusted variables
@@ -83,6 +84,31 @@
   body <- apply(tab, 1, function(r)
     paste0(paste(esc(r), collapse = " & "), " \\\\"))
 
+  ## Caption sentence on projects with more than one comparison, computed from
+  ## the table rather than typed in.  Analysis/0_preprocessing.R divides such a
+  ## project's controls between its diseases by donor, so no sample should sit
+  ## in two rows; the sentence says so only when the counts confirm it.
+  n_total    <- sum(tab$`No. cases`) + sum(tab$`No. controls`)
+  n_distinct <- length(unique(unlist(lapply(ci, rownames))))
+  multi      <- names(which(table(tab$`Project ID`) > 1))
+  multi_dz   <- sort(unique(tab$`Disease type`[tab$`Project ID` %in% multi]))
+  num_word   <- function(n) if (n <= 10) c("One", "Two", "Three", "Four", "Five", "Six",
+                                           "Seven", "Eight", "Nine", "Ten")[n] else as.character(n)
+  who <- paste0(num_word(length(multi)),
+                if (length(multi) == 1) " project contributes to " else " projects contribute to ",
+                if (identical(multi_dz, c("Crohn disease", "Ulcerative colitis")))
+                  "both ulcerative colitis and Crohn disease" else "more than one disease")
+  share_txt <- if (!length(multi)) {
+    ""
+  } else if (n_total == n_distinct) {
+    paste0(who, "; their control samples were divided between the comparisons by donor, ",
+           "so no sample appears in more than one row and the column totals equal the ",
+           "number of distinct samples (", n_distinct, "). ")
+  } else {
+    paste0(who, " and share control samples between the comparisons, so the column totals (",
+           n_total, ") exceed the number of distinct samples (", n_distinct, "). ")
+  }
+
   tex <- c(
     "\\begin{table}[H]",
     "\\centering",
@@ -99,11 +125,7 @@
     paste0("\\caption*{\\footnotesize The analysis comprises ", nrow(tab),
            " case--control comparisons from ", length(unique(tab$`Project ID`)),
            " projects across ", length(unique(tab$`Disease type`)), " diseases. ",
-           "Six projects contribute to both ulcerative colitis and Crohn disease and share ",
-           "their control samples between the two comparisons, so the column totals (",
-           sum(tab$`No. cases`) + sum(tab$`No. controls`),
-           ") exceed the number of distinct samples (",
-           length(unique(unlist(lapply(ci, rownames)))), "). ",
+           share_txt,
            "Adjusted variables were selected per study by a within-study imbalance test; ",
            "``--'' denotes no adjustment. No. taxa is the number of species with an ",
            "estimable association in that study.}"),

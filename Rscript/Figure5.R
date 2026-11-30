@@ -1,5 +1,5 @@
 # =============================================================================
-#   Figure 5 - pan-tumor application (15 tumour types, HGMT)
+#   Figure 5 - pan-tumor application (11 tumour types, HGMT)
 #
 #  Run from the project root: Rscript Rscript/Figure5.R
 # =============================================================================
@@ -35,8 +35,8 @@
   data_dir  <- "./HGMT_analysis/Data"
   fig_dir   <- "./HGMT_analysis/Figure"
   
-  fit_tag   <- "Model4"   # the G = 5 fit reported in the paper
-  n_studies <- 13         # leave-one-context-out runs; "s100" = all contexts
+  fit_tag   <- "Model4"   # the G = 4 fit reported in the paper
+  n_studies <- 11         # leave-one-context-out runs; "s100" = all contexts
   
   ## `Model4_SMESH_s100.Rdata` and friends.
   loso_file <- function(method, s, tag = fit_tag) {
@@ -56,6 +56,7 @@
     #"Colorectal Polyps"                  = "Colorectal polyps",
     "Breast Cancer"                      = "Breast cancer",
     "Lung Cancer"                        = "Lung cancer",
+    "Brain Tumor"                        = "Brain tumor",
     "Brain Metastasis"                   = "Brain metastases",
     "Breast Diseases"                    = "Breast diseases",
     "Pancreatic Cancer"                  = "Pancreatic cancer",
@@ -142,7 +143,7 @@
   ggsave(
     filename = file.path(fig_dir, "Fig1_A1.png"),
     plot = g_A1,
-    width = 500, height = 150, units = "mm", dpi = 300
+    width = 700, height = 150, units = "mm", dpi = 300
   )
   
   ## ---- A2: one row per cluster (meta effects) --------------------------------
@@ -163,7 +164,7 @@
   ggsave(
     filename = file.path(fig_dir, "Fig1_A2.png"),
     plot = g_A2,
-    width = 500, height = 130, units = "mm", dpi = 300
+    width = 700, height = 130, units = "mm", dpi = 300
   )
   
   # =============================================================================
@@ -244,10 +245,10 @@
   ##   species_lst[["3|4"]]      shared by C3 and C4
   ##   species_lst[["2"]]        specific to C2
   panel_c_taxa <- c(
-    "Agathobacter",
     "Enterocloster",
-    "Veillonella_A",
-    "Fusobacterium_C"
+    "Agathobacter",
+    "Fusobacterium_C",
+    "Veillonella_A"
   )
 
   ## Panel titles that differ from the feature ID they are drawn from - the IDs
@@ -320,8 +321,8 @@
   load(loso_file("SHC", 100));  shier_tab <- tab   # cluster / study data frame
   load(loso_file("SKM", 100));  skm_tab   <- tab
   load(loso_file("ANCOMBC2", 100))                 # ANCOMBC2_model
-  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
   load(loso_file("LinDA", 100))                    # LinDA_model
+  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
   
   g_D <- plot.cluster(
     x            = rev(cluster_order),   # plot.cluster relabels G..1 along this
@@ -371,10 +372,10 @@
     "SMESH-PALM"     = stats_raw$est,
     "SMESH-ANCOMBC2" = summary_stat_matrices(
        load_sums("Summary_stat_ancombc2.Rdata", "summary_stat_meta_filter_ancombc2"), feature.ID)$est,
-    "SMESH-MaAsLin3" = summary_stat_matrices(
-       load_sums("Summary_stat_MaAsLin3.Rdata", "summary_stat_meta_filter_MaAsLin3"), feature.ID)$est,
     "SMESH-LinDA"    = summary_stat_matrices(
        load_sums("Summary_stat_LinDA.Rdata", "summary_stat_meta_filter_Linda"), feature.ID)$est,
+    "SMESH-MaAsLin3" = summary_stat_matrices(
+       load_sums("Summary_stat_MaAsLin3.Rdata", "summary_stat_meta_filter_MaAsLin3"), feature.ID)$est,
     "SKM+FE"         = stats_raw$est,
     "SHC+FE"         = stats_raw$est
   )
@@ -382,8 +383,8 @@
   W_of <- list(
     "SMESH-PALM"     = round(SMESH_model$disease$W),
     "SMESH-ANCOMBC2" = round(ANCOMBC2_model$disease$W),
-    "SMESH-MaAsLin3" = round(MaAsLin2_model$disease$W),
     "SMESH-LinDA"    = round(LinDA_model$disease$W),
+    "SMESH-MaAsLin3" = round(MaAsLin2_model$disease$W),
     "SKM+FE"         = tab_to_W(skm_tab),
     "SHC+FE"         = tab_to_W(shier_tab)
   )
@@ -391,8 +392,8 @@
   method_mu <- list(
     "SMESH-PALM"     = SMESH_model$disease$mu,
     "SMESH-ANCOMBC2" = ANCOMBC2_model$disease$mu,
-    "SMESH-MaAsLin3" = MaAsLin2_model$disease$mu,
     "SMESH-LinDA"    = LinDA_model$disease$mu,
+    "SMESH-MaAsLin3" = MaAsLin2_model$disease$mu,
     "SKM+FE"         = SKM_detect,
     "SHC+FE"         = SHC_detect
   )
@@ -422,8 +423,8 @@
     method_order = c(
       "SMESH-PALM",
       "SMESH-ANCOMBC2",
-      "SMESH-MaAsLin3",
       "SMESH-LinDA",
+      "SMESH-MaAsLin3",
       "SKM+FE",
       "SHC+FE",
       "Melody"

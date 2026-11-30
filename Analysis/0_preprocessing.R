@@ -7,16 +7,32 @@
 #  variables cannot collide.
 #
 #  Run from the project root:  Rscript Analysis/0_preprocessing.R
+#  To run only some of the parts, name them:
+#                               Rscript Analysis/0_preprocessing.R GMrepo HGMT
 #
-#  Nothing here overwrites the objects the paper was run on; each part writes to
-#  its own output directory.  GMrepo and HGMT reproduce the analysed inputs
-#  exactly; CRC reproduces the design and every stratum count, but not the
-#  individual control assignment, which was drawn at random with a seed that was
-#  not recorded.
+#  OUTPUTS.  Each part writes to the folder the analyses read from
+#  (GMrepo_analysis/Data, HGMT_analysis/Data, CRC_analysis/Data) and PART 3 also
+#  writes the simulation template to Simulation/Data, so running this script
+#  REPLACES the processed inputs there.
+#
+#  All three applications drop samples with fewer than 2,000 reads, applied to
+#  the recovered sequencing depth.  In the pan-disease and colorectal data this
+#  removes no sample.  The pan-tumor input excludes PRJEB6070, whose runs are
+#  shotgun rather than 16S (see PART 2, step 2).
+#
+#  CONTROLS ARE USED ONCE in all three applications, so the comparisons that
+#  enter one analysis never share a control sample:
+#    pan-disease  a project's controls are divided between its diseases, by
+#                 donor (PART 1, step 3d; seed 20262026)
+#    pan-tumor    the one project with several tumour types contributes a single
+#                 comparison (PART 2, `shared_control_rule`)
+#    colorectal   a study's controls are divided between its stage strata
+#                 (PART 3, step 6; seed 20252025)
 # ============================================================================
 
   rm(list = ls())
 
+  library(data.table)   # fread() and := in PART 1, step 0
   library(dplyr)
   library(openxlsx)
   library(jsonlite)
@@ -29,6 +45,12 @@
 
   if (!dir.exists("utility") || !dir.exists("Data"))
     stop("run this from the project root, e.g.  Rscript Analysis/0_preprocessing.R")
+
+  ## Parts to run: all three unless some are named on the command line.
+  parts <- commandArgs(trailingOnly = TRUE)
+  if (!all(parts %in% c("GMrepo", "HGMT", "CRC")))
+    stop("unknown part; choose from GMrepo, HGMT, CRC")
+  run_part <- function(p) !length(parts) || p %in% parts
 
 
 # ============================================================================
@@ -52,22 +74,25 @@
 #    covariate.interest.rds  disease indicator per sample
 #    covariate.adjust.rds    covariates to adjust for, per study
 #    cluster.rds             repeated-measure grouping where present
+#    *_genus.rds             the same four objects at genus level
+#    control_allocation.csv  which disease each shared control was assigned to
 #    plus the intermediate objects and the confounder reports
 #
 #  Steps
 #    1. keep metagenomic project-disease pairs among the 12 target diseases
 #    2. require >= 10 cases and >= 10 controls, and >= 100 prevalent species
-#    3. name species from their NCBI taxon id, recover sequencing depth
+#    3. name species from their NCBI taxon id, recover sequencing depth;
+#       divide a project's controls between its diseases, by donor (step 3d)
 #    4. test each candidate confounder case vs control, impute partial gaps
 #    5. rescale relative abundance to depth-weighted pseudo-counts
-#    6. assemble the PALM inputs
+#    6. assemble the PALM inputs, and their genus-level copies
 #
 #
 #  The species name lookup is read from the cached CSV; it only contacts NCBI if
 #  a taxon id is missing from that cache.
 
 
-local({
+if (run_part("GMrepo")) local({
 ## selected Disease_HGMT
 Dis_lst <- c("Arthritis, Rheumatoid",
              "Colitis, Ulcerative",
@@ -95,6 +120,7 @@ dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 local({
   in_dir_gm  <- "./Data/GMrepo"
+  runs_dir   <- file.path(in_dir_gm, "GMrepo_runs_by_disease")
   out_dir_gm <- "./GMrepo_analysis/Data"
   dir.create(out_dir_gm, showWarnings = FALSE, recursive = TRUE)
 
@@ -412,6 +438,188 @@ for (key in names(metadata_list_final)) {
   metadata_list_final[[key]]$nr_reads_sequenced <-
     as.numeric(metadata_list_final[[key]]$nr_reads_sequenced)
 }
+
+## ---------------------------------------------------------------------
+## 3c. Drop runs with fewer than 2,000 reads, on the depth recovered in 3b,
+##     then re-apply the >= 10 cases / >= 10 controls rule to what is left
+## ---------------------------------------------------------------------
+
+depth_cut <- 2000
+
+keep_rows <- function(x, i) if (inherits(x, "data.table")) x[i] else x[i, , drop = FALSE]
+n_removed <- 0
+for (key in names(metadata_list_final)) {
+  md <- metadata_list_final[[key]]
+  ok <- !is.na(md$nr_reads_sequenced) & md$nr_reads_sequenced >= depth_cut
+  if (all(ok)) next
+  n_removed <- n_removed + sum(!ok)
+  metadata_list_final[[key]]  <- keep_rows(md, which(ok))
+  abd <- abundance_list_final[[key]]
+  abundance_list_final[[key]] <- keep_rows(abd, which(abd$accession_id %in% md$run_id[ok]))
+}
+grp_ok <- vapply(metadata_list_final, function(md)
+  sum(md$sample_group == "disease") >= min_group_n &&
+    sum(md$sample_group == "health") >= min_group_n, logical(1))
+metadata_list_final  <- metadata_list_final[grp_ok]
+abundance_list_final <- abundance_list_final[grp_ok]
+message("2,000-read filter: ", n_removed, " runs removed, ",
+        sum(!grp_ok), " project-disease pairs dropped")
+
+## ---------------------------------------------------------------------
+## 3d. Controls shared between the diseases of one project
+##
+##     Up to here every disease of a project is paired with that project's
+##     whole control group, so two diseases of one project would be compared
+##     with the same controls and their estimates would not be independent.
+##     Each control is therefore used once:
+##       - the controls are divided evenly between the diseases of the project;
+##       - if that would leave a disease with fewer than `min_group_n` controls,
+##         the disease with the fewest cases is dropped from the project and
+##         the remaining diseases divide the controls (with two diseases this
+##         means: fewer than 20 controls -> the smaller disease is dropped and
+##         the other keeps every control);
+##       - donors are kept whole.  All runs of one donor go to the same disease,
+##         and a control donor who also has case runs under one of the diseases
+##         goes with that disease, so no donor contributes to two comparisons.
+##     The allocation is random.  The seed is set per project, so a project's
+##     allocation does not depend on which other projects are in the data.
+##
+##     Donor = the subject ID where the project's SRA run table has one, the
+##     BioSample accession otherwise (see step 4 of Part 3, which uses the same
+##     definition for the repeated-measure grouping).
+## ---------------------------------------------------------------------
+
+control_split_seed <- 20262026
+
+subject_id_sources <- list(
+  PRJNA993675 = list(file = "Project_meta/SraRunTable_PRJNA993675.csv", column = "subject"),
+  PRJEB42155  = list(file = "Project_meta/SraRunTable_PRJEB42155.csv",  column = "host_subject_id"),
+  PRJNA398089 = list(file = "Project_meta/SraRunTable_PRJNA398089.csv", column = "host_subject_id"),
+  PRJNA604850 = list(file = "Project_meta/SraRunTable_PRJNA604850.csv", column = "host_subject_id")
+)
+
+subject_lookup <- lapply(subject_id_sources, function(src) {
+  sra <- read.csv(file.path(in_dir, src$file), stringsAsFactors = FALSE, check.names = FALSE)
+  setNames(sra[[src$column]], sra$Run)
+})
+
+## Donor of each run in `run_ids`; `sample_ids` are the matching BioSamples.
+donor_of <- function(proj, run_ids, sample_ids) {
+  d <- if (proj %in% names(subject_lookup)) unname(subject_lookup[[proj]][run_ids]) else sample_ids
+  d <- as.character(d)
+  stopifnot(!anyNA(d), all(nzchar(d)))
+  d
+}
+
+## Divide donors into `k` groups holding as equal a number of runs as possible.
+## Donors are taken largest first, donors of equal size in random order, and each
+## goes to the group with the fewest runs so far.  `fixed` (donor -> group) pins
+## the donors that must go to a particular group.  Returns donor -> group.
+split_donors <- function(donor, k, fixed = integer(0)) {
+  size <- table(donor)
+  load <- vapply(seq_len(k), function(g) sum(size[names(fixed)[fixed == g]]), numeric(1))
+  free <- sample(setdiff(names(size), names(fixed)))
+  free <- free[order(-as.integer(size[free]), method = "radix")]   # stable: ties stay random
+  grp  <- fixed
+  for (d in free) {
+    g <- which(load == min(load))
+    g <- if (length(g) > 1) sample(g, 1) else g
+    grp[d]  <- g
+    load[g] <- load[g] + size[[d]]
+  }
+  grp
+}
+
+project_of_key  <- sub("_[^_]+$", "", names(metadata_list_final))
+shared_projects <- sort(names(which(table(project_of_key) > 1)))
+
+control_allocation <- list()
+dropped_pairs      <- character(0)
+
+for (proj in shared_projects) {
+  keys <- names(metadata_list_final)[project_of_key == proj]
+
+  ## every run of the project, with its donor
+  runs <- unique(do.call(rbind, lapply(keys, function(key) {
+    md <- metadata_list_final[[key]]
+    data.frame(key = key, run_id = md$run_id, group = md$sample_group,
+               donor = donor_of(proj, md$run_id, md$sample_id), stringsAsFactors = FALSE)
+  })))
+  ctrl   <- unique(runs[runs$group == "health", c("run_id", "donor")])
+  n_case <- vapply(keys, function(key) sum(runs$key == key & runs$group == "disease"), numeric(1))
+
+  repeat {
+    if (length(keys) == 1) {
+      ctrl$assigned <- keys
+      break
+    }
+    ok <- nrow(ctrl) %/% length(keys) >= min_group_n
+    if (ok) {
+      ## control donors who also have case runs under exactly one disease
+      case_keys <- lapply(split(runs$key[runs$group == "disease" & runs$key %in% keys],
+                                runs$donor[runs$group == "disease" & runs$key %in% keys]), unique)
+      pinned    <- case_keys[names(case_keys) %in% ctrl$donor]
+      if (any(lengths(pinned) > 1))
+        stop(proj, ": a control donor has case runs under several diseases: ",
+             paste(names(pinned)[lengths(pinned) > 1], collapse = ", "))
+      set.seed(control_split_seed)
+      grp <- split_donors(ctrl$donor, length(keys),
+                          fixed = vapply(pinned, function(x) match(x, keys), integer(1)))
+      ctrl$assigned <- keys[grp[ctrl$donor]]
+      ok <- all(table(factor(ctrl$assigned, levels = keys)) >= min_group_n)
+    }
+    if (ok) break
+    drop          <- keys[which.min(n_case[keys])]
+    dropped_pairs <- c(dropped_pairs, drop)
+    keys          <- setdiff(keys, drop)
+  }
+
+  for (key in keys) {
+    md   <- metadata_list_final[[key]]
+    keep <- md$sample_group == "disease" | md$run_id %in% ctrl$run_id[ctrl$assigned == key]
+    metadata_list_final[[key]]  <- keep_rows(md, which(keep))
+    abd <- abundance_list_final[[key]]
+    abundance_list_final[[key]] <- keep_rows(abd, which(abd$accession_id %in% md$run_id[keep]))
+  }
+  control_allocation[[proj]] <- data.frame(project_id = proj, ctrl, stringsAsFactors = FALSE)
+
+  message(sprintf("  %-12s %3d controls from %3d donors -> %s", proj, nrow(ctrl),
+                  length(unique(ctrl$donor)),
+                  paste(sprintf("%s: %d", sub("^.*_", "", keys),
+                                as.integer(table(factor(ctrl$assigned, levels = keys)))),
+                        collapse = ", ")))
+}
+
+metadata_list_final  <- metadata_list_final[setdiff(names(metadata_list_final), dropped_pairs)]
+abundance_list_final <- abundance_list_final[names(metadata_list_final)]
+control_allocation   <- do.call(rbind, control_allocation)
+rownames(control_allocation) <- NULL
+
+## Every comparison still meets the group-size rule, no run is used twice, and
+## no donor contributes to two comparisons.
+stopifnot(all(vapply(metadata_list_final, function(md)
+  sum(md$sample_group == "disease") >= min_group_n &&
+    sum(md$sample_group == "health") >= min_group_n, logical(1))))
+stopifnot(!anyDuplicated(unlist(lapply(metadata_list_final, function(md) md$run_id))))
+used <- do.call(rbind, lapply(
+  names(metadata_list_final)[sub("_[^_]+$", "", names(metadata_list_final)) %in% shared_projects],
+  function(key) {
+    md   <- metadata_list_final[[key]]
+    proj <- sub("_[^_]+$", "", key)
+    data.frame(key = key, project = proj, donor = donor_of(proj, md$run_id, md$sample_id),
+               stringsAsFactors = FALSE)
+  }))
+donor_keys <- tapply(used$key, paste(used$project, used$donor), function(x) length(unique(x)))
+if (any(donor_keys > 1))
+  stop("donors contributing to more than one comparison: ",
+       paste(names(donor_keys)[donor_keys > 1], collapse = "; "))
+
+message("shared controls: ", length(shared_projects), " projects split, ",
+        length(dropped_pairs), " project-disease pairs dropped",
+        if (length(dropped_pairs)) paste0(" (", paste(dropped_pairs, collapse = ", "), ")"),
+        "; ", length(metadata_list_final), " pairs remain")
+
+write.csv(control_allocation, file.path(out_dir, "control_allocation.csv"), row.names = FALSE)
 
 ## ---------------------------------------------------------------------
 ## 4. Attach species names to the abundance data column names
@@ -844,17 +1052,8 @@ stopifnot(all(sapply(covariate.adjust, function(df) ncol(df) == 0 || !anyNA(df))
 ##    the list, matching "default NULL = all samples independent".
 ## ---------------------------------------------------------------------
 
-subject_id_sources <- list(
-  PRJNA993675 = list(file = "Project_meta/SraRunTable_PRJNA993675.csv", column = "subject"),
-  PRJEB42155  = list(file = "Project_meta/SraRunTable_PRJEB42155.csv",  column = "host_subject_id"),
-  PRJNA398089 = list(file = "Project_meta/SraRunTable_PRJNA398089.csv", column = "host_subject_id"),
-  PRJNA604850 = list(file = "Project_meta/SraRunTable_PRJNA604850.csv", column = "host_subject_id")
-)
-
-subject_lookup <- lapply(subject_id_sources, function(src) {
-  sra <- read.csv(file.path(in_dir, src$file), stringsAsFactors = FALSE, check.names = FALSE)
-  setNames(sra[[src$column]], sra$Run)
-})
+## `subject_id_sources` and `subject_lookup` are defined in step 3d of Part 1,
+## where the same donor definition decides how shared controls are divided.
 
 cluster_candidates <- lapply(study_ids, function(key) {
   md           <- metadata_list_imputed[[key]]
@@ -893,6 +1092,29 @@ saveRDS(covariate.interest,  file.path(out_dir, "covariate.interest.rds"))
 saveRDS(covariate.adjust,    file.path(out_dir, "covariate.adjust.rds"))
 saveRDS(cluster,             file.path(out_dir, "cluster.rds"))
 
+## ---------------------------------------------------------------------
+## 5. Genus-level copies, for the taxonomy sensitivity analysis
+##    (5_gmrepo_sensitivity.R).  The same samples, covariates and grouping as
+##    above, with the species counts summed within genus.  A species is mapped
+##    to its genus through the NCBI lineage table rather than by its name
+##    ("[Clostridium] symbiosum" is genus Otoolea).
+## ---------------------------------------------------------------------
+
+genus_lookup   <- read.csv(file.path(in_dir, "taxon_id_genus_lookup.csv"),
+                           stringsAsFactors = FALSE, colClasses = "character")
+taxid_to_genus <- setNames(genus_lookup$genus_name, genus_lookup$species_taxon_id)
+
+rel.abd_genus <- lapply(rel.abd, function(M) {
+  genus <- unname(taxid_to_genus[sub(".*\\[(\\d+)\\]$", "\\1", colnames(M))])
+  genus[is.na(genus) | genus == ""] <- "Unclassified"
+  t(rowsum(t(M), genus))
+})
+
+saveRDS(rel.abd_genus,       file.path(out_dir, "rel.abd_genus.rds"))
+saveRDS(covariate.interest,  file.path(out_dir, "covariate.interest_genus.rds"))
+saveRDS(covariate.adjust,    file.path(out_dir, "covariate.adjust_genus.rds"))
+saveRDS(cluster,             file.path(out_dir, "cluster_genus.rds"))
+
 })
 
 
@@ -916,10 +1138,12 @@ saveRDS(cluster,             file.path(out_dir, "cluster.rds"))
 #                              feature_ID
 #
 #  Steps
-#    1. select the non-WGS batches from Table S4, one batch per project
+#    1. select the non-WGS batches from Table S4, one batch per project; a batch
+#       whose runs are not 16S is skipped in step 2 (PRJEB6070: shotgun runs)
 #    2. per project: read the genus profile and metadata, rescale relative
 #       abundance to depth-weighted pseudo-counts, split into one case-control
-#       comparison per tumour phenotype
+#       comparison per tumour phenotype.  A project whose tumour types would
+#       share its controls contributes one comparison (`shared_control_rule`)
 #    3. keep comparisons with at least 10 cases and 10 controls
 #    4. drop samples with fewer than 2,000 assigned reads
 #    5. choose the covariates to adjust for, per comparison, by a within-study
@@ -930,12 +1154,13 @@ saveRDS(cluster,             file.path(out_dir, "cluster.rds"))
 #
 
 
-local({
+if (run_part("HGMT")) local({
   ## ---- configuration ---------------------------------------------------------
   hgmt_dir     <- "./Data/HGMT"
   table_s4     <- "./Data/HGMT/13059_2025_3865_MOESM1_ESM.xlsx"
   out_raw      <- "./HGMT_analysis/Data/HGMT_16S.Rdata"
   out_filtered <- "./HGMT_analysis/Data/HGMT_analysis.Rdata"
+  dir.create(dirname(out_raw), showWarnings = FALSE, recursive = TRUE)
 
   min_group_n  <- 10     # minimum cases and controls per comparison
   depth_cut    <- 2000   # minimum assigned reads per sample
@@ -947,12 +1172,13 @@ local({
   ## cancer are the two contexts the cluster assignment cannot resolve: across
   ## random starts they are the only ones that move between clusters, and the
   ## partition is unstable while they are included.  They are dropped BEFORE the
-  ## genus filter, so the retained feature set is derived on the 13 analysed
-  ## tumour types rather than inherited from the 15-type data.
+  ## genus filter, so the retained feature set is derived on the analysed
+  ## tumour types rather than inherited from the full data.
   ##
-  ## `min_types` goes with that choice: 6 of 15 tumour types (40%) becomes 5 of
-  ## 13 (38%), holding the threshold at the same proportion of contexts.  The
-  ## absolute rule, 6 of 13 (46%), would retain only 118 genera.
+  ## `min_types` = 5 of the 11 analysed tumour types (45%).  It was set as 5 of
+  ## 13 (38%) before the brain tumour types of PRJNA626591 became one comparison
+  ## (see `shared_control_rule`), and is kept: with 5 the retained genera (155)
+  ## are a subset of the 157 used before, whereas 4 of 11 would admit 58 new ones.
   ## NB: distinct from `drop_types` below, which removes two phenotypes while the
   ## comparisons are being built.
   exclude_types <- c("Colorectal Polyps", "Pancreatic Ductal Adenocarcinoma")
@@ -976,6 +1202,19 @@ local({
 
   ## Tumour types excluded from the reported analysis.
   drop_types <- c("Lung Cancer", "Breast Diseases")
+
+  ## Controls are used once.  A project that reports several tumour types against
+  ## one control group would otherwise give several comparisons sharing those
+  ## controls, and their estimates would not be independent.  PRJNA626591 is the
+  ## only such project among the analysed tumour types: 18 controls for glioma,
+  ## meningioma and brain metastasis, too few to divide.  Glioma and meningioma
+  ## are therefore analysed as one comparison, "Brain Tumor", against all 18
+  ## controls, and brain metastasis is left out.
+  ##   merge  labels combined into one comparison   as    its label
+  ##   drop   labels left out for this project
+  shared_control_rule <- list(
+    PRJNA626591 = list(merge = c("Glioma", "Meningioma"), as = "Brain Tumor",
+                       drop  = "Brain Metastasis"))
 
 
 # =============================================================================
@@ -1046,6 +1285,14 @@ local({
         tmp <- table(meta$`Assay type`)
         meta <- meta[meta$`Assay type` == names(tmp)[which.max(tmp)], ]
       }
+      ## This is a 16S application: skip a batch whose runs are not 16S.  Table
+      ## S4 labels PRJEB6070_16S a 16S batch, but 1,290 of its 1,419 runs are
+      ## shotgun (WGS), so the majority rule above would keep shotgun runs.
+      if (!all(meta$`Assay type` %in% c("16", "16S"))) {
+        message("  skipped ", pid, ": runs are ", paste(unique(meta$`Assay type`), collapse = "/"),
+                ", not 16S")
+        next
+      }
     }
 
     ## ---- align metadata and profiles
@@ -1079,12 +1326,27 @@ local({
 
     ## ---- one case-control comparison per tumour phenotype
     if (!"Health" %in% meta_sub$`Phenotype name`) next
-    for (pdis in setdiff(unique(meta_sub$`Phenotype name`), "Health")) {
-      plabel <- if (pdis %in% names(phenotype_label)) phenotype_label[[pdis]] else pdis
-      if (plabel %in% drop_types) next
+    comps <- lapply(setdiff(unique(meta_sub$`Phenotype name`), "Health"), function(pdis)
+      list(label = if (pdis %in% names(phenotype_label)) phenotype_label[[pdis]] else pdis,
+           pheno = pdis))
 
-      rows <- meta_sub$`Phenotype name` %in% c(pdis, "Health")
-      key  <- paste0(pid, "_", plabel)
+    ## a project whose tumour types would share its controls (see the rule above)
+    rule <- shared_control_rule[[pid]]
+    if (!is.null(rule)) {
+      lab <- vapply(comps, function(x) x$label, character(1))
+      stopifnot(all(c(rule$merge, rule$drop) %in% lab))
+      comps <- c(comps[!lab %in% c(rule$merge, rule$drop)],
+                 list(list(label = rule$as,
+                           pheno = unlist(lapply(comps[lab %in% rule$merge], function(x) x$pheno)))))
+      message("  ", pid, ": ", paste(rule$merge, collapse = " + "), " -> ", rule$as,
+              "; ", paste(rule$drop, collapse = ", "), " left out")
+    }
+
+    for (cp in comps) {
+      if (cp$label %in% drop_types) next
+
+      rows <- meta_sub$`Phenotype name` %in% c(cp$pheno, "Health")
+      key  <- paste0(pid, "_", cp$label)
       meta_lst[[key]] <- meta_sub[rows, ]
       otu_lst[[key]]  <- genus_mat[meta_sub$`Run ID`[rows], ]
     }
@@ -1198,6 +1460,16 @@ local({
   covariate.adjust <- covariate.adjust[intersect(names(covariate.adjust), names(otu_final))]
   tumour <- tumour[keep_ds]
 
+  ## Controls are used once among the analysed comparisons.  (Before this step
+  ## some projects pair their controls with both colorectal cancer and colorectal
+  ## polyps; polyps are excluded above, so those controls serve one comparison.)
+  ctrl_runs <- unlist(lapply(meta_final, function(m) m$`Run ID`[m$`Phenotype name` == "Health"]))
+  if (anyDuplicated(ctrl_runs))
+    stop("controls shared between analysed comparisons; add the project to ",
+         "`shared_control_rule`: ",
+         paste(unique(str_extract(names(ctrl_runs)[duplicated(ctrl_runs)], "^PRJ[A-Z0-9-]+")),
+               collapse = ", "))
+
 
 # =============================================================================
 #  7. Genus prevalence filter, applied across tumour types
@@ -1260,21 +1532,16 @@ local({
 #
 #
 #  ---------------------------------------------------------------------------
-#  WHAT THIS REPRODUCES.  The stratum set, the case counts and the control
-#  counts all match the published analysis exactly:
-#  26 strata, 2,679 samples.
+#  WHAT THIS REPRODUCES.  The analysed data exactly: 26 strata, 2,679 samples,
+#  260 species, with the same control allocation (seed 20252025, step 6).  The
+#  2,000-read filter (step 2) removes no sample here.  The outputs use the
+#  analysed file names, so running this replaces them.
 #
-#  What it cannot reproduce is WHICH controls land in which stratum.  The
-#  published partition was drawn at random with a seed that was not recorded, so
-#  roughly three quarters of each stratum's samples coincide with the published
-#  one and the rest differ.  Because within-stratum prevalence shifts slightly as
-#  a result, step 7 keeps 276 species here against the 260 analysed.
-#
-#  Outputs therefore use NEW file names and never overwrite the analysed
-#  objects.  Re-point `out_dir` only if you intend to replace them.
+#  It also writes the simulation template, Simulation/Data/CRC_template_260.Rdata:
+#  the same 26 strata (step 6 output) in the layout the simulation scripts read.
 
 
-local({
+if (run_part("CRC")) local({
   ## ---- configuration ---------------------------------------------------------
   seq_dir   <- "./Data/CRC/sequence"
   meta_dir  <- "./Data/CRC/metadata"
@@ -1282,6 +1549,7 @@ local({
   out_dir   <- "./CRC_analysis/Data"
 
   min_group_n <- 10     # minimum samples per disease category within a stratum
+  depth_cut   <- 2000   # minimum sequenced reads per sample (recovered depth)
   pool_prev_cut <- 0.2  # prevalence across ALL pooled samples, before strata
   prev_cut    <- 0.1    # within-stratum prevalence a species must reach
   min_strata  <- 23     # number of strata a species must reach it in
@@ -1348,6 +1616,10 @@ local({
                    summarise(read_count = sum(reads), .groups = "drop"),
                  by = "sample_ID") %>%
       column_to_rownames("sample_ID")
+
+    ## Samples with fewer than `depth_cut` reads, on the recovered read count.
+    ## The >= `min_group_n` rule is applied afterwards, per stratum (step 5).
+    metadata[[id]] <- metadata[[id]][metadata[[id]]$read_count >= depth_cut, , drop = FALSE]
   }
   message("studies with metadata: ", length(metadata))
 
@@ -1511,6 +1783,22 @@ local({
 
   save(otu_data_sp, meta_data_sp, file = file.path(out_dir, "CRC_strata.Rdata"))
 
+  ## ---- simulation template ----------------------------------------------------
+  ## Analysis/1_simulation_stage1.R and 2_simulation_stage2.R use these 26
+  ## strata as templates, in the layout of the earlier template
+  ## (Simulation/Data/CRC.Rdata): the same two objects, strata ordered by stage
+  ## (Adenoma, early, late) and within a stage in the order above.  The order
+  ## matters, because the simulations assign clusters to the sampled strata in
+  ## index order.
+  sim_dir <- "./Simulation/Data"
+  dir.create(sim_dir, showWarnings = FALSE, recursive = TRUE)
+  stage <- sub(".*:", "", names(otu_data_sp))
+  sim <- new.env()
+  sim$otu_data_sp  <- otu_data_sp[order(match(stage, c("Adenoma", "early", "late")))]
+  sim$meta_data_sp <- meta_data_sp[names(sim$otu_data_sp)]
+  save(list = c("otu_data_sp", "meta_data_sp"), envir = sim,
+       file = file.path(sim_dir, "CRC_template_260.Rdata"))
+
 
 # =============================================================================
 #  7. Species prevalence filter, applied across strata
@@ -1536,5 +1824,6 @@ local({
   message("\nwritten to ", out_dir, ":")
   message("  CRC_strata.Rdata    ", length(otu_data_sp), " strata")
   message("  CRC_analysis.Rdata  ", length(otu_filter), " strata x ", length(feature_ID), " species")
+  message("  ", file.path(sim_dir, "CRC_template_260.Rdata"), "  (simulation template)")
 
 })

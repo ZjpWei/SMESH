@@ -173,6 +173,11 @@ for (app in apps) {
             "Model/Melody_model.Rdata is kept as is.")
   } else {
     message("  Melody: ", length(melody_sums), " contexts")
+    ## abess() (called by palm_tune() above) reseeds R from the clock when it
+    ## returns, so reseed here: Melody's search draws random step lengths, and
+    ## this makes its fit reproducible and independent of which applications
+    ## ran before it.  Needs miMeta with the seed fix in byabess_AA() (Nov 2026).
+    set.seed(2026)
     Melody_mod <- miMeta::melody.meta.summary(summary.stats = melody_sums,
                                               output.best.one = TRUE)
     out <- file.path(cfg$model_dir, "Melody_model.Rdata")

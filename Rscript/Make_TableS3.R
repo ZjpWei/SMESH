@@ -23,7 +23,11 @@
 #  publication - but the table should match the source publication, so the
 #  published labels are used here and the identifier is kept alongside.
 #
-#  "No. taxa" is the number of the 260 analysed species present in that stratum.
+#  "No. taxa" is the number of species with an estimable PALM association in
+#  that stratum (non-missing estimate in Summary_stat_SMESH.Rdata), the same
+#  definition as Tables S1 and S2.  It can be smaller than the number of the 260
+#  species merely present there, because PALM needs a species in at least 10%
+#  of the stratum's samples.
 # =============================================================================
 
   rm(list = ls())
@@ -37,7 +41,9 @@
   md  <- lo("CRC_analysis/Data/CRC_strata.Rdata", "meta_data_sp")
   ot  <- lo("CRC_analysis/Data/CRC_strata.Rdata", "otu_data_sp")
   mdl <- lo("CRC_analysis/CRC_loso/Model2_SMESH_s100.Rdata", "SMESH_model")
+  ss  <- lo("CRC_analysis/Data/Summary_stat_SMESH.Rdata", "summary_stat_filter")
   keep <- rownames(mdl$disease$W)
+  stopifnot(all(keep %in% names(ss)))
 
   ## The 260 species carried into the analysis.
   feature_ID <- names(which(table(unlist(lapply(ot, function(d)
@@ -94,7 +100,8 @@
       `Label in Fig. 6` = unname(study_fig[sid]),
       `No. cases`     = sum(z$Group == 1),
       `No. controls`  = sum(z$Group == 0),
-      `No. taxa`      = length(intersect(feature_ID, colnames(d)[colSums(d) > 0]))
+      `No. taxa`      = length(intersect(feature_ID,
+                                         rownames(ss[[k]]$est)[!is.na(ss[[k]]$est[, 1])]))
     )
   })) %>%
     mutate(`CRC stage` = factor(`CRC stage`, levels = c("Adenoma", "Early", "Late"))) %>%
@@ -134,8 +141,8 @@
            "The analysis comprises ", nrow(tab), " study--stage strata from ",
            length(unique(tab$Study)), " studies and ", length(unique(ids)),
            " samples. Controls were partitioned across the stage strata of a study, so no ",
-           "sample contributes to more than one stratum. No. taxa is the number of the 260 ",
-           "analysed species present in that stratum.}"),
+           "sample contributes to more than one stratum. No. taxa is the number of species ",
+           "with an estimable association in that stratum.}"),
     "\\end{table}")
 
   writeLines(tex, out_tex)

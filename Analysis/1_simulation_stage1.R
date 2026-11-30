@@ -59,12 +59,12 @@
   data.loc <- file.path(out_dir, paste0("res_Ka", Ka.per, "_pos", pos.pt, "_u", u,
                                         "_scenario", scenario, "_s", s, ".Rdata"))
 
-  ## Template: the colorectal strata object, whichever copy this checkout has.
-  template <- c("./Simulation/Data/CRC.Rdata", "./CRC_analysis/Data/CRC_strata.Rdata")
-  template <- template[file.exists(template)]
-  if (!length(template)) stop("no CRC template found under ./Data/")
-  load(template[1])
-  message("template: ", template[1])
+  ## Template: the 26 colorectal strata of the real-data analysis (260 species),
+  ## written by Analysis/0_preprocessing.R in the layout these scripts read.
+  template <- "./Simulation/Data/CRC_template_260.Rdata"
+  if (!file.exists(template)) stop("no template at ", template, "; run Analysis/0_preprocessing.R first")
+  load(template)
+  message("template: ", template)
 
 #================ Melody-test one data simulation ================#
   
@@ -308,12 +308,9 @@
                                              correct = "tune")
   
   ## SMESH model
-  source("./utility/SMESH.R")
+  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
   
-  SMESH_mod <- smesh.meta.summary(summary.stats = summary.stat.obj, 
-                                 nperm = 5,
-                                 doc = "./",
-                                 verbose = TRUE)
+  SMESH_mod <- smesh_fit(summary.stats = summary.stat.obj, nstart = 5, verbose = TRUE)
   
   ## ---- summarize the results
   est_clust <- apply(round(SMESH_mod$disease$W), 1, function(d){which(d == 1)})
@@ -591,6 +588,11 @@
                                                   covariate.interest = covariate.interest,
                                                   parallel.core = NULL)
 
+  ## abess() (called by SMESH and palm_tune() above) reseeds R from the clock
+  ## when it returns, so reseed here: Melody's search draws random step lengths,
+  ## and this makes its fit reproducible for replicate s.  Needs miMeta with the
+  ## seed fix in byabess_AA() (Nov 2026).
+  set.seed(s + 2026)
   Melody_mod <- miMeta::melody.meta.summary(summary.stats = summary.stat.obj2, output.best.one = TRUE)
 
   ## ---- summarize the results

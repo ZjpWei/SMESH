@@ -5,7 +5,8 @@
 # =============================================================================
 #  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor
 #  Panel B  number of clusters selected, all data vs leave-one-context-out
-#  Panel C  retention, stability and ARI under leave-one-context-out
+#  Panel C  retention, stability and ARI under leave-one-context-out, every fit
+#           read at the number of clusters it selects itself
 #  Panel D  clustering agreement under feature-filter and taxonomy perturbation
 #
 #  Display order matches the main figure (see Rscript/Figure4.R): clusters run
@@ -30,9 +31,8 @@
   data_dir  <- "./GMrepo_analysis/Data"
   fig_dir   <- "./GMrepo_analysis/Figure"
   
-  G_grid  <- 2:5      # candidate cluster counts
-  cut_off <- 0.0      # relative GIC gain below which we stop adding clusters
-  
+  G_grid  <- 2:6      # candidate cluster counts
+
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
   
   ## Each method's fitting script saves its model under a different object name.
@@ -72,16 +72,15 @@
     setNames(apply(model$disease$W, 1, which.max), rownames(model$disease$W))
   }
   
-  #' Smallest G whose relative GIC gain over the next model drops below cut_off.
+  #' The G with the smallest GIC among the candidates (the smaller G on a tie),
+  #' which is how smesh.summary() chooses G.
   #'
-  #' Falls back to the largest candidate when the gain never flattens out.  Panel
-  #' B and Panels C-E share this function, so the G they report and the G they
-  #' plot cannot drift apart.
-  select_G <- function(method, s, G_grid. = G_grid, cut_off. = cut_off) {
+  #' The saved GIC already carries the parsimony margin for the number of
+  #' clusters, so nothing is added here.  Panels B and C share this function,
+  #' so the G a fit is read at and the G drawn for it cannot drift apart.
+  select_G <- function(method, s, G_grid. = G_grid) {
     gic <- vapply(G_grid., function(g) load_fit(method, g, s)$disease$gic, numeric(1))
-    rel <- (head(gic, -1) - tail(gic, -1)) / head(gic, -1)
-    k <- which(rel <= cut_off.)[1]
-    if (is.na(k)) max(G_grid.) else G_grid.[k]
+    G_grid.[which.min(gic)]
   }
   
   
@@ -127,8 +126,8 @@
   meta_panels <- list(
     list(label = "SMESH-PALM",     AA = beta,                      cl = ref_cluster),
     list(label = "SMESH-ANCOMBC2", AA = ANCOMBC2_model$disease$mu, cl = cluster_vec(ANCOMBC2_model)),
-    list(label = "SMESH-MaAsLin3", AA = MaAsLin2_model$disease$mu, cl = cluster_vec(MaAsLin2_model)),
     list(label = "SMESH-LinDA",    AA = LinDA_model$disease$mu,    cl = cluster_vec(LinDA_model)),
+    list(label = "SMESH-MaAsLin3", AA = MaAsLin2_model$disease$mu, cl = cluster_vec(MaAsLin2_model)),
     list(label = "SKM+FE",         AA = SKM_detect,                cl = SKM_tab),
     list(label = "SHC+FE",         AA = SHC_detect,                cl = SHC_tab)
   )
@@ -175,53 +174,66 @@
   
   
   # =============================================================================
+  #  Number of clusters each fit selects
+  # =============================================================================
+  #  Panels B and C both rest on this table, so the G drawn for a fit in Panel B
+  #  is the G it is read at in Panel C.
+
+  study_id <- names(summary_stat_meta_filter)
+  runs     <- c(seq_along(study_id), 100)   # leave-one-context-out runs, then all data
+
+  ## G_sel[run, method]: the G with the smallest GIC for that fit.
+  G_sel <- vapply(gic_methods, function(m) {
+    vapply(runs, function(s) select_G(m, s), numeric(1))
+  }, numeric(length(runs)))
+  rownames(G_sel) <- c(study_id, "ALL")
+
+
+  # =============================================================================
   #  Panel B - number of clusters selected
   # =============================================================================
-  
-  study_id  <- names(summary_stat_meta_filter)
-  n_studies <- length(study_id)
-  runs      <- c(seq_len(n_studies), 100)
-  
+
   G_tab <- bind_rows(lapply(names(gic_methods), function(label) {
     tibble(
       Method = label,
-      G      = vapply(runs, function(d) select_G(gic_methods[[label]], d), numeric(1)),
+      G      = unname(G_sel[, label]),
       type   = ifelse(runs == 100, "ALL", "LOCO")
     )
   }))
-  
+
   ## SKM and SHC take G as given rather than selecting it.
   G_tab <- bind_rows(G_tab, expand_grid(
     Method = c("SKM+FE", "SHC+FE"),
     tibble(G = 1, type = ifelse(runs == 100, "ALL", "LOCO"))
   ))
-  
+
   method_order_B <- c(names(gic_methods), "SKM+FE", "SHC+FE")
-  
-  g_B <- plot_G_box(df = G_tab, method_order = method_order_B)
-  
+
+  ## `G_grid` gives the axis a tick at every candidate G, selected or not.
+  g_B <- plot_G_box(df = G_tab, method_order = method_order_B, G_grid = G_grid)
+
   ggsave(
     filename = file.path(fig_dir, "SFig6_B.png"),
     plot = g_B,
     width = 110, height = 110, units = "mm", dpi = 300
   )
-  
-  
+
+
   # =============================================================================
   #  Panel C - leave-one-context-out retention, stability and ARI
   # =============================================================================
-  
-  ## G chosen on the full data, per method; the leave-one-context-out refits are read at
-  ## that same G so the comparison is like for like.
-  best_G <- vapply(gic_methods, function(m) select_G(m, 100), numeric(1))
-  
+  #  Every fit is read at the number of clusters it selects itself: the all-data
+  #  fit at its own G and each leave-one-context-out refit at its own G.  A refit
+  #  is compared with the all-data fit of the same method on the contexts both
+  #  contain; the two may have different numbers of clusters.
+
   res <- bind_rows(lapply(names(gic_methods), function(label) {
     m <- gic_methods[[label]]
-    cluster_global <- cluster_vec(load_fit(m, best_G[[label]], 100))
-  
+    cluster_global <- cluster_vec(load_fit(m, G_sel["ALL", label], 100))
+
     ## One leave-one-context-out refit per held-out study.
     runs_lst <- lapply(seq_along(study_id), function(s) {
-      cl_sub <- cluster_vec(load_fit(m, best_G[[label]], s))
+      cl_sub <- cluster_vec(load_fit(m, G_sel[s, label], s))
       cl_sub <- cl_sub[intersect(names(cl_sub), study_id)]
       list(
         retain = retain_membership(cl_sub, cluster_global[names(cl_sub)]),
@@ -229,7 +241,7 @@
       )
     })
     names(runs_lst) <- study_id
-  
+
     ## Stability of study d: how often it keeps its membership across the refits
     ## it took part in.
     stability <- vapply(study_id, function(d) {
@@ -241,7 +253,7 @@
         }
       }, numeric(1)), na.rm = TRUE)
     }, numeric(1))
-  
+
     tibble(
       Method    = label,
       retain    = vapply(runs_lst, function(r) r$retain$retain_rate, numeric(1)),
@@ -250,9 +262,9 @@
       study     = study_id
     )
   }))
-  
+
   res$Method <- factor(res$Method, levels = names(gic_methods))
-  
+
   ## The three metrics share everything but the y variable and its label.
   ## `coord_cartesian` zooms rather than filtering, so nothing is dropped
   ## silently if a value falls outside the nominal range.
@@ -273,7 +285,7 @@
         panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
       )
   }
-  
+
   g_C <- patchwork::wrap_plots(
     list(
       metric_box("retain",    "Retention"),
@@ -283,7 +295,7 @@
     ),
     nrow = 1
   ) & theme(plot.margin = margin(5.5, 20, 5.5, 5.5))
-  
+
   ggsave(
     filename = file.path(fig_dir, "SFig6_C.png"),
     plot = g_C,
@@ -297,8 +309,9 @@
   #  Both panels re-run the whole pipeline on a perturbed version of the input
   #  data and ask how much of the primary result survives:
   #
-  #    left   feature filter   species estimable in > 8 diseases (primary, 244)
-  #                            vs > 4 diseases (relaxed, 339)
+  #    left   feature filter   species estimable in > 8 diseases (primary)
+  #                            vs > 4 diseases (relaxed); the two counts in the
+  #                            panel title are read from the data
   #    right  taxonomic level  species (primary) vs genus, aggregating species
   #                            counts by the NCBI lineage of their taxon id
   #
@@ -368,12 +381,21 @@
 
   #' One bar per method, value printed at the bar end.
   sens_bar <- function(df, value, title, x_lab) {
+    ## The axis starts at 0, the agreement expected by chance, and runs to 1,
+    ## identical clusterings (the room beyond 1 is for the printed values).
+    ## The ARI can fall below 0.  If one ever does, the axis is extended to the
+    ## left to show it, with a zero line and the value printed on that side,
+    ## rather than the bar being dropped.
+    ## (`+ 0` turns a rounded "-0.00" into "0.00".)
     df <- df %>% mutate(Method = factor(Method, levels = rev(sens_methods)),
-                        label  = sprintf("%.2f", .data[[value]]))
+                        label  = sprintf("%.2f", round(.data[[value]], 2) + 0),
+                        hjust  = ifelse(.data[[value]] < 0, 1.15, -0.15))
+    x_min <- min(0, floor(min(df[[value]], na.rm = TRUE) * 4) / 4 - 0.25 * any(df[[value]] < 0, na.rm = TRUE))
     ggplot(df, aes(x = .data[[value]], y = Method)) +
       geom_col(fill = "#6F678F", width = 0.66) +
-      geom_text(aes(label = label), hjust = -0.15, size = 3.8) +
-      scale_x_continuous(limits = c(0, 1.15), breaks = seq(0, 1, 0.5), expand = c(0, 0)) +
+      { if (x_min < 0) geom_vline(xintercept = 0, linewidth = 0.3) } +
+      geom_text(aes(label = label, hjust = hjust), size = 3.8) +
+      scale_x_continuous(limits = c(x_min, 1.2), breaks = seq(x_min, 1, 0.25), expand = c(0, 0)) +
       labs(title = title, x = x_lab, y = NULL) +
       theme_bw() +
       theme(
@@ -428,7 +450,8 @@
       ## both, so K comes out bold-italic as in the requested layout.
       sens_bar(tab_filter, "ari",
                bquote(atop("Feature-filtering sensitivity",
-                           italic(K) ~ "= 244 versus" ~ italic(K) ~ "= 339 retained species")),
+                           italic(K) ~ .(paste0("= ", length(tested_primary), " versus")) ~
+                             italic(K) ~ .(paste0("= ", length(tested_relaxed), " retained species")))),
                "ARI between clusterings"),
       sens_bar(tab_genus, "ari",
                bquote(atop("Taxonomic-resolution sensitivity",
@@ -444,7 +467,7 @@
     width = 300, height = 75, units = "mm", dpi = 300
   )
 
-  write.csv(bind_rows(mutate(tab_filter, comparison = "feature filter (X>8 vs X>4)"),
-                      mutate(tab_genus,  comparison = "taxonomy (species vs genus)")),
-            file.path(fig_dir, "SFig6_D_sensitivity.csv"), row.names = FALSE)
+  # write.csv(bind_rows(mutate(tab_filter, comparison = "feature filter (X>8 vs X>4)"),
+  #                     mutate(tab_genus,  comparison = "taxonomy (species vs genus)")),
+  #           file.path(fig_dir, "SFig6_D_sensitivity.csv"), row.names = FALSE)
 

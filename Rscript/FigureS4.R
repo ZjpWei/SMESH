@@ -5,7 +5,8 @@
 # =============================================================================
 #  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor
 #  Panel B  number of clusters selected, all data vs leave-one-context-out
-#  Panel C  retention, stability and ARI under leave-one-context-out
+#  Panel C  retention, stability and ARI under leave-one-context-out, every fit
+#           read at the number of clusters it selects itself
 #  Panel D  cluster assignments across methods
 #  Panel E  signature counts and Jaccard overlap across methods
 #
@@ -31,13 +32,10 @@
   data_dir  <- "./HGMT_analysis/Data"
   fig_dir   <- "./HGMT_analysis/Figure"
   
-  n_studies <- 13        # leave-one-context-out runs; "s100" = all contexts
-  ## NOTE: HGMT_loso also holds s14-s17 from a job array sized for the earlier
-  ## 15-context data.  Those are full 13-context fits, not leave-one-out runs,
-  ## so they must stay out of panels B and C.
+  ## Panels B and C take their runs from the contexts in the summary statistics
+  ## (s1 to s11, one held out each, and s100 for all data).
   G_grid    <- 2:6       # candidate cluster counts
-  cut_off   <- 0.0      # relative GIC gain below which we stop adding clusters
-  
+
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
   
   ## Each method's fitting script saves its model under a different object name.
@@ -77,14 +75,14 @@
     setNames(apply(model$disease$W, 1, which.max), rownames(model$disease$W))
   }
   
-  #' Smallest G whose relative GIC gain over the next model drops below cut_off.
+  #' The G with the smallest GIC among the candidates (the smaller G on a tie),
+  #' which is how smesh.summary() chooses G.
   #'
-  #' Falls back to the largest candidate when the gain never flattens out.
-  select_G <- function(method, s, G_grid. = G_grid, cut_off. = cut_off) {
+  #' The saved GIC already carries the parsimony margin for the number of
+  #' clusters, so nothing is added here.
+  select_G <- function(method, s, G_grid. = G_grid) {
     gic <- vapply(G_grid., function(g) load_fit(method, g, s)$disease$gic, numeric(1))
-    rel <- (head(gic, -1) - tail(gic, -1)) / head(gic, -1)
-    k <- which(rel <= cut_off.)[1]
-    if (is.na(k)) max(G_grid.) else G_grid.[k]
+    G_grid.[which.min(gic)]
   }
   
   
@@ -136,10 +134,10 @@
     "SMESH-PALM"     = stats$est,
     "SMESH-ANCOMBC2" = summary_stat_matrices(
        load_sums("Summary_stat_ancombc2.Rdata", "summary_stat_meta_filter_ancombc2"), feature.ID)$est,
-    "SMESH-MaAsLin3" = summary_stat_matrices(
-       load_sums("Summary_stat_MaAsLin3.Rdata", "summary_stat_meta_filter_MaAsLin3"), feature.ID)$est,
     "SMESH-LinDA"    = summary_stat_matrices(
        load_sums("Summary_stat_LinDA.Rdata", "summary_stat_meta_filter_Linda"), feature.ID)$est,
+    "SMESH-MaAsLin3" = summary_stat_matrices(
+      load_sums("Summary_stat_MaAsLin3.Rdata", "summary_stat_meta_filter_MaAsLin3"), feature.ID)$est,
     "SKM+FE"         = stats$est,
     "SHC+FE"         = stats$est
   )
@@ -152,10 +150,10 @@
          W = W),
     list(label = "SMESH-ANCOMBC2", AA = ANCOMBC2_model$disease$mu, cl = cluster_vec(ANCOMBC2_model),
          W = round(ANCOMBC2_model$disease$W)),
-    list(label = "SMESH-MaAsLin3", AA = MaAsLin2_model$disease$mu, cl = cluster_vec(MaAsLin2_model),
-         W = round(MaAsLin2_model$disease$W)),
     list(label = "SMESH-LinDA",    AA = LinDA_model$disease$mu,    cl = cluster_vec(LinDA_model),
          W = round(LinDA_model$disease$W)),
+    list(label = "SMESH-MaAsLin3", AA = MaAsLin2_model$disease$mu, cl = cluster_vec(MaAsLin2_model),
+         W = round(MaAsLin2_model$disease$W)),
     list(label = "SKM+FE",         AA = SKM_detect,                cl = SKM_tab,
          W = tab_to_W(SKM_tab)),
     list(label = "SHC+FE",         AA = SHC_detect,                cl = SHC_tab,
@@ -185,6 +183,7 @@
   ## Melody fits one pooled model, so it contributes a single row.
   melody_mat <- matrix(Melody_mod$disease$coef, ncol = 1,
                        dimnames = list(names(Melody_mod$disease$coef), "1"))
+  
   g_A_lst <- c(g_A_lst, list(
     plot.single.study.heatmap.meta(
       x            = 1,
@@ -208,53 +207,66 @@
   
   
   # =============================================================================
+  #  Number of clusters each fit selects
+  # =============================================================================
+  #  Panels B and C both rest on this table, so the G drawn for a fit in Panel B
+  #  is the G it is read at in Panel C.
+
+  study_id <- names(summary_stat_meta_filter)
+  runs     <- c(seq_along(study_id), 100)   # leave-one-context-out runs, then all data
+
+  ## G_sel[run, method]: the G with the smallest GIC for that fit.
+  G_sel <- vapply(gic_methods, function(m) {
+    vapply(runs, function(s) select_G(m, s), numeric(1))
+  }, numeric(length(runs)))
+  rownames(G_sel) <- c(study_id, "ALL")
+
+
+  # =============================================================================
   #  Panel B - number of clusters selected
   # =============================================================================
-  
-  runs <- c(seq_len(n_studies), 100)
-  
+
   G_tab <- bind_rows(lapply(names(gic_methods), function(label) {
     tibble(
       Method = label,
-      G      = vapply(runs, function(d) select_G(gic_methods[[label]], d), numeric(1)),
+      G      = unname(G_sel[, label]),
       type   = ifelse(runs == 100, "ALL", "LOCO")
     )
   }))
-  
+
   ## SKM and SHC take G as given rather than selecting it.
   G_tab <- bind_rows(G_tab, expand_grid(
     Method = c("SKM+FE", "SHC+FE"),
     tibble(G = 1, type = ifelse(runs == 100, "ALL", "LOCO"))
   ))
-  
+
   method_order_B <- c(names(gic_methods), "SKM+FE", "SHC+FE")
-  
-  g_B <- plot_G_box(df = G_tab, method_order = method_order_B)
-  
+
+  ## `G_grid` gives the axis a tick at every candidate G, selected or not.
+  g_B <- plot_G_box(df = G_tab, method_order = method_order_B, G_grid = G_grid)
+
   ggsave(
     filename = file.path(fig_dir, "SFig6_B.png"),
     plot = g_B,
     width = 110, height = 110, units = "mm", dpi = 300
   )
-  
-  
+
+
   # =============================================================================
   #  Panel C - leave-one-context-out retention, stability and ARI
   # =============================================================================
-  
-  study_id <- names(summary_stat_meta_filter)
-  
-  ## G chosen on the full data, per method; the leave-one-context-out refits are read at
-  ## that same G so the comparison is like for like.
-  best_G <- vapply(gic_methods, function(m) select_G(m, 100), numeric(1))
-  
+  #  Every fit is read at the number of clusters it selects itself: the all-data
+  #  fit at its own G and each leave-one-context-out refit at its own G.  A refit
+  #  is compared with the all-data fit of the same method on the contexts both
+  #  contain; the two may have different numbers of clusters.
+
   res <- bind_rows(lapply(names(gic_methods), function(label) {
     m <- gic_methods[[label]]
-    cluster_global <- cluster_vec(load_fit(m, best_G[[label]], 100))
-  
+    cluster_global <- cluster_vec(load_fit(m, G_sel["ALL", label], 100))
+
     ## One leave-one-context-out refit per held-out study.
     runs_lst <- lapply(seq_along(study_id), function(s) {
-      cl_sub <- cluster_vec(load_fit(m, best_G[[label]], s))
+      cl_sub <- cluster_vec(load_fit(m, G_sel[s, label], s))
       cl_sub <- cl_sub[intersect(names(cl_sub), study_id)]
       list(
         retain = retain_membership(cl_sub, cluster_global[names(cl_sub)]),
@@ -262,7 +274,7 @@
       )
     })
     names(runs_lst) <- study_id
-  
+
     ## Stability of study d: how often it keeps its membership across the refits
     ## it took part in.
     stability <- vapply(study_id, function(d) {
@@ -274,7 +286,7 @@
         }
       }, numeric(1)), na.rm = TRUE)
     }, numeric(1))
-  
+
     tibble(
       Method    = label,
       retain    = vapply(runs_lst, function(r) r$retain$retain_rate, numeric(1)),
@@ -283,9 +295,9 @@
       study     = study_id
     )
   }))
-  
+
   res$Method <- factor(res$Method, levels = names(gic_methods))
-  
+
   ## The three metrics share everything but the y variable and its label.
   ## `coord_cartesian` zooms rather than filtering, so nothing is dropped
   ## silently if a value falls outside the nominal range.
@@ -306,7 +318,7 @@
         panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
       )
   }
-  
+
   g_C <- patchwork::wrap_plots(
     list(
       metric_box("retain",    "Retention"),
@@ -316,7 +328,7 @@
     ),
     nrow = 1
   ) & theme(plot.margin = margin(5.5, 20, 5.5, 5.5))
-  
+
   ggsave(
     filename = file.path(fig_dir, "SFig6_C.png"),
     plot = g_C,

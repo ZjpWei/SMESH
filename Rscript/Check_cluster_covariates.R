@@ -6,9 +6,9 @@
 #  This is a supporting check, NOT a supplementary table.  It backs the claim
 #  made three times in the main text that the learned clusters are not a
 #  restatement of context-level characteristics:
-#     p.9  L200-202  pan-disease   (12 contexts, 2 clusters)
-#     p.11 L265-266  pan-tumor     (15 contexts, 4 clusters)
-#     p.13 L315-317  colorectal    (26 contexts, 2 clusters)
+#     p.9  L197-199  pan-disease   (12 contexts, 2 clusters)
+#     p.11 L261-263  pan-tumor     (11 contexts, 4 clusters)
+#     p.13 L308-310  colorectal    (26 contexts, 2 clusters)
 #  Nothing it writes is shipped with the paper.
 #
 #  DESIGN
@@ -24,7 +24,9 @@
 #    multiple  : Benjamini-Hochberg within each application
 #
 #  Sample-level fields are aggregated to the context on DISTINCT samples first,
-#  so a control shared between two contrasts is not counted twice.
+#  so a control shared between two contrasts is not counted twice.  Only the
+#  samples the analysis uses are counted (the processed files keep two
+#  pan-disease and two pan-tumor samples that the analysis drops).
 # =============================================================================
 
   rm(list = ls())
@@ -87,6 +89,14 @@
                  depth   = suppressWarnings(as.numeric(blank_to_na(z$nr_reads_sequenced))),
                  stringsAsFactors = FALSE)
     })) %>% distinct(context, id, .keep_all = TRUE)
+
+    ## The samples the analysis uses: 3_summary_statistics.R drops a sample with
+    ## no read in any of the analysis species (two cases).
+    rel   <- readRDS("GMrepo_analysis/Data/rel.abd.rds")
+    feats <- lo("GMrepo_analysis/Data/Summary_stat_SMESH.Rdata", "dense_feature_ID")
+    used  <- unlist(lapply(rel, function(Y)
+      rownames(Y)[rowSums(Y[, intersect(colnames(Y), feats), drop = FALSE]) > 0]))
+    d <- d %>% filter(id %in% used)
     list(d = d, cl = cl, app = "pan-disease (GMrepo)")
   }
 
@@ -111,6 +121,15 @@
                  depth   = unname(lib[as.character(md$`Run ID`)]),
                  stringsAsFactors = FALSE)
     })) %>% distinct(context, id, .keep_all = TRUE)
+
+    ## The samples the analysis uses (HGMT_analysis.Rdata); HGMT_16S.Rdata keeps
+    ## two breast-cancer samples that the analysis drops.  Library size is still
+    ## taken from the full table above.
+    a    <- new.env(); load("HGMT_analysis/Data/HGMT_analysis.Rdata", envir = a)
+    used <- unlist(lapply(names(a$otu_filter), function(k)
+      paste(sub("^PRJ[A-Z0-9-]+(?:_(?:16S|WGS|PE|SE))?_", "", k, perl = TRUE),
+            rownames(a$otu_filter[[k]]))))
+    d <- d %>% filter(paste(context, id) %in% used)
     list(d = d, cl = cl, app = "pan-tumor (HGMT)")
   }
 
@@ -141,9 +160,12 @@
 # -----------------------------------------------------------------------------
 
   summarise_contexts <- function(b) {
+    ## Share female AMONG the samples with sex recorded; NA when none is recorded.
+    ## (`s %in% ...` is FALSE, not NA, for a missing value, so na.rm alone would
+    ## count every unrecorded sample as male.)
     female <- function(s) {
-      s <- tolower(s); s[!s %in% c("female", "male", "f", "m")] <- NA
-      100 * mean(s %in% c("female", "f"), na.rm = TRUE)
+      s <- tolower(s); s <- s[s %in% c("female", "male", "f", "m")]
+      if (!length(s)) NA_real_ else 100 * mean(s %in% c("female", "f"))
     }
     ctx <- b$d %>%
       group_by(context) %>%
@@ -260,6 +282,15 @@
   for (b in list(build_gmrepo(), build_hgmt(), build_crc())) {
     ctx <- summarise_contexts(b)
 
+    ## A context that is in the data file but not in the fitted model (the
+    ## colorectal-polyp datasets kept in HGMT_16S.Rdata) has no cluster and
+    ## takes no part in the check.
+    if (anyNA(ctx$cluster)) {
+      message(b$app, ": in the data but not in the fitted model, left out: ",
+              paste(ctx$context[is.na(ctx$cluster)], collapse = ", "))
+      ctx <- ctx[!is.na(ctx$cluster), ]
+    }
+
     cat("\n", strrep("=", 96), "\n", sep = "")
     cat("  ", b$app, "  (", nrow(ctx), " contexts, ",
         length(unique(ctx$cluster)), " clusters: ",
@@ -341,7 +372,7 @@
     "Pearson chi-square; row and column margins are fixed under permutation",
     "Cluster labels permuted, preserving cluster sizes. Enumerated exhaustively where feasible, otherwise 20,000 random permutations; the 'Null' column states which was used for each test.",
     "Benjamini-Hochberg, applied within each application",
-    "Contexts are few (12, 15 and 26), so these tests have limited power; a null result does not exclude an association.",
+    "Contexts are few (12, 11 and 26), so these tests have limited power; a null result does not exclude an association.",
     "Sample-level fields are aggregated on distinct samples, so a control shared between two contexts is counted once. Contexts with a missing value are dropped from that test and 'N_contexts' reports how many remained.",
     "Check_cluster_covariates.R"))
 

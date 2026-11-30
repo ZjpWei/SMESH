@@ -1200,9 +1200,10 @@ plot_panel_E_bar <- function(shared_lst,
       plot.title = element_text(size = 24, face = "bold", hjust = 0.5),
       axis.line.x = element_line(color = "black", linewidth = 0.6),
       axis.line.y = element_line(color = "black", linewidth = 0.6),
-      legend.position = c(0.98, 0.02),
-      legend.justification = c(1, 0),
-      legend.direction = "vertical",
+      ## Below the panel: inside it, the legend covered the bars and values of
+      ## the bottom rows whenever their overlap was large.
+      legend.position = "bottom",
+      legend.direction = "horizontal",
       legend.background = element_blank(),
       legend.box.background = element_blank(),
       legend.text = element_text(size = 18),
@@ -1217,9 +1218,17 @@ plot_panel_E_bar <- function(shared_lst,
 #'
 #' `df$type` is "ALL" for the all-data fit; every other value is treated as a
 #' leave-one-context-out run and labelled "LOCO" (older scripts wrote "LODO").
-plot_G_box <- function(df, method_order = NULL) {
+#'
+#' @param G_grid the candidate numbers of clusters; the y axis covers all of
+#'   them, so that a candidate no fit selected still has its tick.
+plot_G_box <- function(df, method_order = NULL, G_grid = NULL) {
   library(dplyr)
   library(ggplot2)
+
+  ## One tick for every whole number from the smallest value drawn to the largest
+  ## candidate, whether or not a fit selected it; ticks only at the selected
+  ## values would leave gaps in the axis.
+  y_breaks <- seq(floor(min(c(df$G, G_grid))), ceiling(max(c(df$G, G_grid))))
 
   df_loco <- df %>%
     filter(type != "ALL") %>%
@@ -1286,7 +1295,8 @@ plot_G_box <- function(df, method_order = NULL) {
         )
       )
     ) +
-    scale_y_continuous(breaks = sort(unique(df$G))) +
+    scale_y_continuous(breaks = y_breaks) +
+    expand_limits(y = range(y_breaks)) +
     labs(
       x = NULL,
       y = NULL

@@ -11,7 +11,7 @@ Figures and supplementary tables in *Structure-learning meta-analysis resolves c
 | `Figure2.R` | Simulation: SMESH against the benchmark methods — cluster recovery (ARI) and signature precision/recall as the signal fraction varies | `Simulation/Figure/Fig2_{b,c,d}.png` |
 | `Figure3.R` | Simulation: SMESH given four different input summary statistics (PALM, ANCOM-BC2, LinDA, MaAsLin3) — how much the choice of back-end matters | `Simulation/Figure/Fig3_{A1,A2,B}.png` |
 | `Figure4.R` | Pan-disease (GMrepo, 12 diseases): cluster-level effects, leave-one-context-out consensus, method comparison | `GMrepo_analysis/Figure/Figure{A1,A2,B,C,D,E}.png` |
-| `Figure5.R` | Pan-tumor (HGMT, 13 tumour types): the same five panels | `HGMT_analysis/Figure/Fig1_{A1,A2}.png`, `Figure{B,C,D,E}.png` |
+| `Figure5.R` | Pan-tumor (HGMT, 11 tumour types): the same five panels | `HGMT_analysis/Figure/Fig1_{A1,A2}.png`, `Figure{B,C,D,E}.png` |
 | `Figure6.R` | Colorectal neoplasia (26 study-stage strata): the same five panels | `CRC_analysis/Figure/Figure{A1,A2,B,C,D,E}.png` |
 
 ## Supplementary figures
@@ -20,9 +20,13 @@ Figures and supplementary tables in *Structure-learning meta-analysis resolves c
 |---|---|---|
 | `FigureS1.R` | Simulation: precision and recall separately for shared and context-dependent signatures, benchmark methods | `Simulation/Figure/SFig1_{A,B}.png` |
 | `FigureS2.R` | The same split, across the four input summary types | `Simulation/Figure/SFig2_{A,B}.png` |
-| `FigureS3.R` | Pan-disease stability: selected G per LOCO round, retention/stability/ARI, and the filtering and taxonomy sensitivity analyses | `GMrepo_analysis/Figure/SFig6_{A,B,C,D}.png` |
-| `FigureS4.R` | Pan-tumor stability: the same, without the sensitivity panel | `HGMT_analysis/Figure/SFig6_{A,B,C,D,E}.png` |
-| `FigureS5.R` | Colorectal neoplasia stability: as above | `CRC_analysis/Figure/SFig6_{A,B,C,D,E}.png` |
+| `FigureS3.R` | Pan-disease stability: (A) cluster-level effects by method; (B) number of clusters selected with all data and in each leave-one-context-out (LOCO) refit; (C) retention, stability and ARI of the LOCO refits; (D) the filtering and taxonomy sensitivity analyses | `GMrepo_analysis/Figure/SFig6_{A,B,C,D}.png` |
+| `FigureS4.R` | Pan-tumor stability: panels A to C as above | `HGMT_analysis/Figure/SFig6_{A,B,C}.png` |
+| `FigureS5.R` | Colorectal neoplasia stability: panels A to C as above | `CRC_analysis/Figure/SFig6_{A,B,C}.png` |
+
+In panel C every fit is read at the number of clusters it selects itself: the all-data fit at
+its own G and each LOCO refit at its own G, the values drawn in panel B. A refit is compared
+with the all-data fit of the same method on the contexts both contain.
 
 ## Supplementary tables
 

@@ -49,16 +49,16 @@
   library("cluster")
   library("mclust")
 
-  ## The SMESH implementation, shared by all three applications.
-  ## NOTE: the saved results in the *_loso/ folders were produced by earlier
-  ## implementations (see git history / Backup/utility/), so re-running will not
-  ## reproduce those files bit for bit.
-  SMESH_SRC <- "./utility/SMESH.R"
+  ## SMESH: miMeta::smesh.summary() (miMeta 2.1.0 with solver v6), shared by all three
+  ## applications.  utility/smesh_miMeta.R saves the fit in the layout the figure
+  ## scripts read (mu, W, Pi, gic per covariate).
+  SMESH_SRC <- "./utility/smesh_miMeta.R"
 
   ## ---- per-application settings ----------------------------------------------
   ## These are the only differences between the three original scripts.  The
-  ## permutation counts are NOT uniform across applications - they are carried
-  ## over exactly as each application was run.
+  ## numbers of random starts (`nperm`, passed to smesh.summary() as `nstart`)
+  ## are NOT uniform across applications - they are carried over exactly as each
+  ## application was run.
   APPS <- list(
     GMrepo = list(
       data_dir  = "./GMrepo_analysis/Data",
@@ -67,7 +67,7 @@
                     ANCOMBC2 = "summary_stat_meta_filter_ancombc2",
                     MaAsLin3 = "summary_stat_meta_filter_MaAsLin3",
                     LinDA    = "summary_stat_meta_filter_Linda"),
-      nperm     = c(SMESH = 20, ANCOMBC2 = 20, MaAsLin3 = 20, LinDA = 20),
+      nperm     = c(SMESH = 100, ANCOMBC2 = 100, MaAsLin3 = 100, LinDA = 100),
       nperms_sparse = 50),
     HGMT = list(
       data_dir  = "./HGMT_analysis/Data",
@@ -76,7 +76,7 @@
                     ANCOMBC2 = "summary_stat_meta_filter_ancombc2",
                     MaAsLin3 = "summary_stat_meta_filter_MaAsLin3",
                     LinDA    = "summary_stat_meta_filter_Linda"),
-      nperm     = c(SMESH = 50, ANCOMBC2 = 50, MaAsLin3 = 50, LinDA = 50),
+      nperm     = c(SMESH = 200, ANCOMBC2 = 200, MaAsLin3 = 200, LinDA = 200),
       nperms_sparse = 30),
     CRC = list(
       data_dir  = "./CRC_analysis/Data",
@@ -149,11 +149,17 @@
     source(SMESH_SRC)
 
     summary_stats <- load_summaries(method)
+    ## Put every method's contexts in the order of the PALM summaries, so that
+    ## `s` holds out the same context whatever the method (the colorectal PALM
+    ## file is ordered by stage, the regenerated alternatives by study).
+    ref <- names(load_summaries("SMESH"))
+    stopifnot(setequal(names(summary_stats), ref))
+    summary_stats <- summary_stats[ref]
 
-    fit <- smesh.meta.summary(summary.stats = summary_stats[-s],
-                             G       = G,
-                             nperm   = cfg$nperm[[method]],
-                             verbose = TRUE)
+    fit <- smesh_fit(summary.stats = summary_stats[-s],
+                     G       = G,
+                     nstart  = cfg$nperm[[method]],
+                     verbose = TRUE)
 
     ## Save under the object name the downstream figure scripts expect.
     assign(MODEL_NAME[[method]], fit)

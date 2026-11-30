@@ -136,7 +136,7 @@
   ggsave(
     filename = file.path(fig_dir, "FigureA1.png"),
     plot = g_A1,
-    width = 800, height = 140, units = "mm", dpi = 300
+    width = 1000, height = 140, units = "mm", dpi = 300
   )
 
   ## ---- A2: one row per cluster (meta effects) --------------------------------
@@ -153,7 +153,7 @@
   ggsave(
     filename = file.path(fig_dir, "FigureA2.png"),
     plot = g_A2,
-    width = 800, height = 170, units = "mm", dpi = 300
+    width = 1000, height = 170, units = "mm", dpi = 300
   )
 
 
@@ -235,7 +235,7 @@
   ##   species_lst[["1|2"]]  all-cluster shared
   ##   species_lst[["2"]]    specific to C2
   panel_c_taxa <- c(
-    "Faecalibacterium prausnitzii [853]",
+    "Phascolarctobacterium succinatutens [626940]",   # first of species_lst[["1|2"]]
     "Blautia hansenii [1322]",
     "Mediterraneibacter gnavus [33038]",
     "Eggerthella lenta [84112]",
@@ -289,8 +289,11 @@
       )
   })
 
-  g_C <- wrap_plots(g_C_lst, nrow = 1) &
-    theme(plot.margin = margin(5.5, 5.5, 5.5, 5.5))
+  ## The outer margin keeps a species name that is wider than its panel (the
+  ## first one here) from being cut off at the edge of the figure.
+  g_C <- (wrap_plots(g_C_lst, nrow = 1) &
+    theme(plot.margin = margin(5.5, 5.5, 5.5, 5.5))) +
+    plot_annotation(theme = theme(plot.margin = margin(0, 10, 0, 10, unit = "mm")))
 
   ggsave(
     filename = file.path(fig_dir, "FigureC.png"),
@@ -306,8 +309,8 @@
   load(loso_file("SHC", 100));  shier_tab <- tab   # cluster / study data frame
   load(loso_file("SKM", 100));  skm_tab   <- tab
   load(loso_file("ANCOMBC2", 100))                 # ANCOMBC2_model
-  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
   load(loso_file("LinDA", 100))                    # LinDA_model
+  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
 
   g_D <- plot.cluster(
     x            = rev(cluster_order),   # plot.cluster relabels G..1 along this
@@ -349,8 +352,8 @@
   method_mu <- list(
     "SMESH-PALM"     = SMESH_model$disease$mu,
     "SMESH-ANCOMBC2" = ANCOMBC2_model$disease$mu,
-    "SMESH-MaAsLin3" = MaAsLin2_model$disease$mu,
     "SMESH-LinDA"    = LinDA_model$disease$mu,
+    "SMESH-MaAsLin3" = MaAsLin2_model$disease$mu,
     "SKM+FE"         = SKM_detect,
     "SHC+FE"         = SHC_detect
   )
