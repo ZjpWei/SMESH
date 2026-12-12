@@ -1,5 +1,7 @@
 # =============================================================================
 #   Figure 6 - colorectal neoplasia application (26 stage-stratified studies)
+#
+#  Run from the project root: Rscript Rscript/Figure6.R
 # =============================================================================
 #  Panel A  per-study effect heat map (A1) over the cluster-level effects (A2)
 #  Panel B  leave-one-context-out co-clustering consensus
@@ -7,16 +9,19 @@
 #  Panel D  cluster assignments across methods
 #  Panel E  signature counts and Jaccard overlap across methods
 #
+#  Inputs   CRC_analysis/Data/Summary_stat_SMESH.Rdata
+#           CRC_analysis/CRC_loso/Model2_<method>_s<s>.Rdata
+#           CRC_analysis/Model/{SHC_FE_G2,SKMean_FE_G2,Melody_model}.Rdata
+#  Outputs  CRC_analysis/Figure/Figure{A1,A2,B,C,D,E}.png
+#
 #  Display order is decided once, in Panel A, and reused by every later panel:
 #    * clusters run most parsimonious first, which here puts the smaller
-#      cluster (9 studies, adenoma + early) above the larger one
-#      (17 studies, early + late);
+#      cluster (12 studies: 4 adenoma, 7 early, 1 late) above the larger one
+#      (14 studies: 1 adenoma, 4 early, 9 late);
 #    * studies inside a cluster are ordered by disease stage,
 #      Adenoma -> early -> late.
-#  Cluster colours are keyed by display position, so the panels stay consistent
-#  with each other no matter how the ordering comes out.
-#
-#  Run from the project root: Rscript Rscript/Figure6.R
+#  Cluster colours are keyed by display position, so every panel draws a cluster
+#  in the same colour.
 # =============================================================================
 
   rm(list = ls())
@@ -25,7 +30,6 @@
   library(tidyr)
   library(tibble)
   library(ggplot2)
-  library(scales)
   library(patchwork)
 
   source("./utility/heatmap_util.R")
@@ -39,22 +43,22 @@
   fit_tag   <- "Model2"   # the G = 2 fit reported in the paper
   n_studies <- 26         # leave-one-context-out runs; "s100" = all contexts
 
-  ## Studies are named "<study>:<stage>"; this is the order stages appear in.
+  ## Studies are named "<study>:<stage>"; stages are drawn in this order.
   stage_levels <- c("Adenoma", "early", "late")
 
   ## ---- study display labels --------------------------------------------------
-  ## The source repository ships three identifiers that carry the wrong year or a
-  ## typo, and two that are too long for an axis.  Piccinno et al. (2025) use:
+  ## Three identifiers in the source data carry the wrong year or a typo, and two
+  ## are too long for an axis:
   ##   WirbelJ_2018 -> WirbelJ_2019 (Nat Med 2019),  YuJ_2015 -> YuJ_2017 (Gut 2017),
   ##   NSHII -> NHSII (Nurses' Health Study II),
-  ##   ONCOBIOME_IIGM_CZ / _IT -> Cohorts 3 and 4.
+  ##   ONCOBIOME_IIGM_CZ / _IT -> IIGM_CZ / IIGM_IT.
   ##
   ## The names are lookup keys as well as labels (Panel B indexes the consensus
   ## matrix by them, Panels C and D join on them), so the relabelling is applied
   ## to every loaded object rather than to the axis text - otherwise the joins
   ## would silently drop rows.  Only Panel A1 prints them.
   ##
-  ## MUST match `study_fig` in Make_TableS3.R.
+  ## Must match `study_fig` in Rscript/Make_TableS3.R.
   rename_study <- c(
     "WirbelJ_2018"      = "WirbelJ_2019",
     "YuJ_2015"          = "YuJ_2017",
@@ -76,7 +80,8 @@
     m
   }
 
-  ## `Model2_SMESH_s100.Rdata` and friends.
+  ## <tag>_<method>_s<s>.Rdata: s = 100 is the fit on all contexts, s = 1..26
+  ## the fit without context s.
   loso_file <- function(method, s, tag = fit_tag) {
     file.path(loso_dir, paste0(tag, "_", method, "_s", s, ".Rdata"))
   }
@@ -98,17 +103,18 @@
   W          <- round(SMESH_model$disease$W)              # study x cluster
   feature.ID <- rownames(SMESH_model$disease$mu)
 
-  ## Per-study estimates, standard errors and FDR q-values, aligned on feature.ID.
+  ## Per-study estimates, standard errors, p-values and FDR q-values, aligned on
+  ## feature.ID.
   stats <- summary_stat_matrices(summary_stat_filter, feature.ID)
 
-  ## A cluster whose member studies never observed a taxon cannot speak to it, so
-  ## drop those effects rather than let them read as a selected zero.
+  ## A cluster whose member studies never observed a taxon has no data on it, so
+  ## its effect for that taxon is set to zero.
   beta <- mask_unobserved_clusters(SMESH_model$disease$mu, W, stats$est)
 
   ## ---- display order ---------------------------------------------------------
-  ## Clusters: fewest selected features first.  Here that is the 9-study
-  ## adenoma/early cluster (30 signatures) above the 17-study early/late one
-  ## (89 signatures).
+  ## Clusters: fewest selected features first.  Here that is the 12-study
+  ## adenoma/early cluster (17 selected features) above the 14-study, mostly late
+  ## one (68).
   cluster_order <- order_clusters_by_selection(beta)
 
   ## Studies: by disease stage within each cluster.
@@ -169,7 +175,8 @@
 #  Panel B - leave-one-context-out consensus
 # =============================================================================
 
-  ## Cluster assignment from each leave-one-context-out refit.
+  ## Cluster assignment from each leave-one-context-out fit; a missing fit is
+  ## skipped.
   cluster_list <- lapply(seq_len(n_studies), function(s) {
     f <- loso_file("SMESH", s)
     if (!file.exists(f)) return(NULL)
@@ -233,23 +240,20 @@
 #  Panel C - forest plots for representative signatures
 # =============================================================================
 
-  ## Taxa to highlight.  Their signature type ("All-cluster shared (+)",
-  ## "C1-specific", ...) is derived from `beta` rather than hard-coded, so the
-  ## subtitles stay correct if the fit or the cluster order changes.
+  ## Taxa to highlight.  Their signature type ("All-cluster shared",
+  ## "C1-specific", ...) is derived from `beta` by signature_label() rather than
+  ## hard-coded, so the subtitles follow the fit and the cluster order.
   ##
-  ## To pick a taxon of a given type, read it off `species_lst`, whose names are
-  ## the display positions sharing the signature:
+  ## Taxa of a given type are listed in `species_lst`, whose names are the
+  ## display positions sharing the signature:
   ##   species_lst[["1|2"]]  all-cluster shared
   ##   species_lst[["1"]]    specific to C1 (the adenoma/early cluster)
   panel_c_taxa <- c(
-    "s_Bifidobacterium_longum",
+    "s_Lachnospira_sp_NSJ_43",
     "s_Fusobacterium_nucleatum",
-    "s_Phascolarctobacterium_succinatutens",
-    "s_Clostridium_symbiosum"
+    "s_Desulfovibrio_piger" ,
+    "s_Hungatella_hathewayi"
   )
-
-  ## signature_label() lives in utility/heatmap_util.R; direction = "none"
-  ## suppresses the sign suffix, since the intervals already show direction.
 
   ## Strip the "s_" prefix and underscores for the italic subtitle.
   pretty_taxon <- function(x) gsub("_", " ", sub("^s_", "", x))
@@ -275,6 +279,7 @@
       geom_errorbar(aes(xmin = lower, xmax = upper),
                     orientation = "y", width = 0, linewidth = 1) +
       geom_point(size = 2) +
+      ## direction = "none": the sign is already visible from the intervals.
       ggtitle(bquote(atop(bold(.(signature_label(taxon, beta, cluster_order, direction = "none"))),
                           italic(.(pretty_taxon(taxon)))))) +
       facet_grid(cluster ~ ., scales = "free_y", space = "free_y") +
@@ -314,7 +319,7 @@
   load(loso_file("SKM", 100));  skm_tab   <- tab
   load(loso_file("ANCOMBC2", 100))                 # ANCOMBC2_model
   load(loso_file("LinDA", 100))                    # LinDA_model
-  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
+  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (MaAsLin3 fit)
 
   shier_tab$study <- relabel_study(shier_tab$study)
   skm_tab$study   <- relabel_study(skm_tab$study)
@@ -324,8 +329,8 @@
 
   g_D <- plot.cluster(
     x            = rev(cluster_order),   # plot.cluster relabels G..1 along this
-    ## Every method here lands on G clusters; raise n_extra if one ever splits
-    ## further, otherwise plot.cluster() stops with "Not enough colors".
+    ## Every method has G clusters.  A method with more clusters needs n_extra
+    ## extra colours, otherwise plot.cluster() stops with "Not enough colors".
     cluster_cols = cluster_palette_reversed(G, n_extra = 0),
     study_order  = rev(study_order),
     ref   = list("SMESH-PALM" = apply(SMESH_model$disease$W, 1, which.max)),

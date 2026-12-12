@@ -1,5 +1,5 @@
 # =============================================================================
-#  Shared helpers for the MOSIAC figure scripts
+#  Shared helpers for the MOSIAC figure and table scripts
 # =============================================================================
 #
 #  Sections
@@ -193,8 +193,8 @@ order_studies_within_clusters <- function(effect_mat, W, cluster_order,
 
 #' Describe how a signature is shared across clusters.
 #'
-#' Reads the sharing pattern off `beta` rather than being hard-coded, so the
-#' forest-plot subtitles stay correct if the fit or the cluster order changes.
+#' Reads the sharing pattern off `beta`, so the forest-plot subtitles follow the
+#' fit and the cluster order.
 #'
 #' @param taxon         row name of `beta`.
 #' @param beta          feature x cluster effect matrix.
@@ -204,10 +204,19 @@ order_studies_within_clusters <- function(effect_mat, W, cluster_order,
 #'                      signatures, "all" for every label, "none" never.
 #'                      The suffix is only added when the non-zero effects
 #'                      agree in sign.
+#' @param estimable     optional feature x cluster logical matrix from
+#'                      `estimable_clusters()`.  When given, a signature selected
+#'                      in every cluster that could estimate it is called
+#'                      all-cluster shared, as in `build_signature_groups()` and
+#'                      `shared_features()`; with `NULL` it must be selected in
+#'                      every cluster.
+#' @param min_estimable smallest number of estimable clusters for that rule, as
+#'                      in `build_signature_groups()`.
 #'
 #' @return e.g. "All-cluster shared (-)", "C2-specific (+)", "Shared by C1 and C3".
 signature_label <- function(taxon, beta, cluster_order,
-                            direction = c("shared", "all", "none")) {
+                            direction = c("shared", "all", "none"),
+                            estimable = NULL, min_estimable = 2) {
   direction <- match.arg(direction)
 
   eff <- beta[taxon, cluster_order]
@@ -218,7 +227,7 @@ signature_label <- function(taxon, beta, cluster_order,
     if (all(eff[pos] > 0)) " (+)" else if (all(eff[pos] < 0)) " (-)" else ""
   }
 
-  if (length(pos) == ncol(beta)) {
+  if (taxon %in% shared_features(beta[taxon, , drop = FALSE], estimable, min_estimable)) {
     sfx <- if (direction %in% c("shared", "all")) sign_suffix() else ""
     return(paste0("All-cluster shared", sfx))
   }
@@ -234,9 +243,8 @@ signature_label <- function(taxon, beta, cluster_order,
 
 #' Order studies inside each cluster by a categorical key.
 #'
-#' The counterpart to `order_studies_within_clusters()`, for when a meaningful
-#' ordering already exists (disease stage, timepoint, ...) and hierarchical
-#' clustering of the summary statistics is not what you want.
+#' The counterpart to `order_studies_within_clusters()`, for studies that
+#' already have a meaningful order (disease stage, timepoint, ...).
 #'
 #' @param key           named vector, study -> group label.
 #' @param W             study x cluster membership matrix (rows named by study).
@@ -261,7 +269,8 @@ order_studies_by_key <- function(key, W, cluster_order, group_levels = NULL) {
   }), use.names = FALSE)
 }
 
-#' Features selected in exactly the clusters `ID`, ordered by total effect.
+#' Features selected in exactly the clusters `ID`, ordered by total effect
+#' (negative first).
 get_tax <- function(beta, ID) {
   tmp <- apply(beta, 1, function(d) {
     all(d[ID] != 0) && all(d[setdiff(seq_len(ncol(beta)), ID)] == 0)
@@ -271,9 +280,9 @@ get_tax <- function(beta, ID) {
 
 #' Study x cluster membership matrix from a two-step method's clustering.
 #'
-#' SKM and SHC save theirs either as a data frame of `study` and `cluster` or as
-#' a cluster vector named by study; `estimable_clusters()` wants the same
-#' membership matrix the SMESH fits carry.
+#' Takes the `tab` data frame (`study`, `cluster`) that SKM and SHC save, or a
+#' cluster vector named by study, and returns the 0/1 membership matrix that
+#' the SMESH fits carry, as `estimable_clusters()` expects.
 tab_to_W <- function(tab) {
   if (is.null(dim(tab))) tab <- data.frame(study = names(tab), cluster = as.integer(tab))
   st <- as.character(tab$study); cl <- as.integer(tab$cluster)
@@ -286,8 +295,8 @@ tab_to_W <- function(tab) {
 #' Which (feature, cluster) pairs any member context could estimate.
 #'
 #' A cluster whose member contexts never observed a feature cannot speak to it:
-#' its effect is masked to zero by `mask_unobserved_clusters()`, which otherwise
-#' makes the feature look as if the cluster had declined to select it.
+#' `mask_unobserved_clusters()` sets its effect to zero, which on its own looks
+#' as if the cluster had declined to select the feature.
 #'
 #' @param W        study x cluster membership matrix (rows named by study).
 #' @param est_mat  feature x study estimates, `NA` where a study could not estimate.
@@ -315,15 +324,17 @@ estimable_clusters <- function(W, est_mat) {
 #'   as all-cluster shared if it is selected in every cluster that could estimate
 #'   it, even where another cluster has no data for it at all; that cluster's
 #'   effect stays zero in the heat map.  With `NULL` (default) the stricter rule
-#'   applies - selected in every cluster - and the result is exactly as before.
+#'   applies: selected in every cluster.
 #' @param min_estimable smallest number of estimable clusters for which the
 #'   relaxed rule may call a feature all-cluster shared.  A feature only one
 #'   cluster can estimate stays cluster-specific.
 #'
-#' @return a list of feature vectors, one per signature group, carrying two
+#' @return a list of feature vectors, one per signature group.  With `NULL`
+#'   `estimable`, every subset of clusters has a group, possibly empty.  With
+#'   `estimable`, only non-empty groups are kept and the list carries two
 #'   attributes: `block` (1 all-cluster shared, 2 subset-shared, 3
-#'   cluster-specific) and `pattern` (the active display positions, "1|3|4").
-#'   `signature_block_index()` reads `block` when it is present.
+#'   cluster-specific) and `pattern` (the active display positions, "1|3|4"),
+#'   which `signature_block_index()` reads.
 build_signature_groups <- function(beta, cluster_order, estimable = NULL,
                                    min_estimable = 2) {
   G <- ncol(beta)
@@ -363,8 +374,8 @@ build_signature_groups <- function(beta, cluster_order, estimable = NULL,
     pat <- paste(seq_len(G), collapse = "|")
   }
 
-  ## Subset-shared and cluster-specific keep one group per pattern, in the same
-  ## order as before: larger subsets first, then the single clusters.
+  ## Subset-shared and cluster-specific keep one group per pattern: larger
+  ## subsets first, then the single clusters.
   for (b in c(2L, 3L)) for (pos in subsets) {
     key <- paste(pos, collapse = "|")
     f <- names(which(cls == b & pattern_of == key))
@@ -377,7 +388,6 @@ build_signature_groups <- function(beta, cluster_order, estimable = NULL,
   names(grp) <- make.unique(pat)
   attr(grp, "block") <- blk
   attr(grp, "pattern") <- pat
-  attr(grp, "feature_pattern") <- pattern_of[unlist(grp)]   # per feature, for tables
   grp
 }
 
@@ -398,31 +408,17 @@ shared_features <- function(mu, estimable = NULL, min_estimable = 2) {
 ## Collapse signature groups into the three facet columns the heat maps draw:
 ##   1 = all-cluster shared, 2 = partially shared, 3 = cluster specific.
 signature_block_index <- function(species_lst, G = NULL) {
-  ## build_signature_groups() records the block directly when it was given the
+  ## build_signature_groups() records the block when it is given the
   ## estimability matrix; the subset size alone cannot distinguish "selected in
   ## 3 of 4 clusters" from "selected in all 3 clusters that have data".
   if (!is.null(attr(species_lst, "block"))) return(attr(species_lst, "block"))
 
-  n_grp <- length(species_lst)
-  nm    <- names(species_lst)
+  ## Otherwise read the subset size off the group names ("1|3" covers 2 clusters).
+  nm     <- names(species_lst)
+  k      <- lengths(strsplit(nm, "|", fixed = TRUE))
+  G_data <- max(k)
 
-  if (!is.null(nm) && all(nzchar(nm))) {
-    ## Named by build_signature_groups(): read the subset size off the name.
-    k <- lengths(strsplit(nm, "|", fixed = TRUE))
-    G_data <- max(k)
-  } else {
-    ## Unnamed legacy input: assume the full power set in the same order.
-    G_data <- as.integer(round(log2(n_grp + 1)))
-    if (n_grp != 2^G_data - 1) {
-      stop("signature_block_index(): species_lst must hold every cluster subset ",
-           "(2^G - 1 groups), or carry names from build_signature_groups(); ",
-           "got ", n_grp, " groups.")
-    }
-    k <- rep(G_data:1, times = choose(G_data, G_data:1))
-  }
-
-  ## `species_lst` is the authority on how many clusters there are; a `G` that
-  ## disagrees used to be truncated silently, mislabelling the facet blocks.
+  ## `species_lst` sets the number of clusters; a `G` that disagrees is ignored.
   if (!is.null(G) && G != G_data) {
     warning("signature_block_index(): species_lst describes G = ", G_data,
             ", ignoring the supplied G = ", G, ".")
@@ -628,9 +624,10 @@ plot.single.study.heatmap.ref <- function(x, species_lst, cluster_cols,
 #' Cluster-level (meta) effect heat map, one row per cluster.
 #'
 #' @param x           cluster columns of `AA`, bottom-to-top.  Row `k` from the
-#'                    bottom is labelled "Ck".
+#'                    top is labelled "Ck".
 #' @param species_lst signature groups from `build_signature_groups()`.
-#' @param G           number of clusters; derived from `species_lst` when NULL.
+#' @param G           number of clusters, only checked against `species_lst`,
+#'                    which sets the facet blocks.
 #' @param cluster_cols colours keyed "C1".."CG", `cluster_palette(G, "C")`.
 #' @param AA          feature x cluster effect matrix.
 #' @param mx,step     colour-scale limit and resolution.
@@ -756,8 +753,9 @@ plot.single.study.heatmap.meta <- function(x, species_lst, G = NULL,
 #' best-overlap matching; clusters that find no partner (methods with more
 #' clusters than the reference) take the leftover colours.
 #'
-#' @param x            reference cluster labels in *reversed* display order, so
-#'                     the first display cluster gets the highest new label.
+#' @param x            reference cluster labels in *reversed* display order; the
+#'                     cluster at `x[i]` is drawn with colour `i`, so the first
+#'                     display cluster gets the highest label.
 #' @param cluster_cols colours from `cluster_palette_reversed()`; must hold one
 #'                     slot per reference cluster plus one per extra cluster.
 #' @param ref          one-element named list: method name -> named cluster vector.
@@ -814,12 +812,12 @@ plot.cluster <- function(x,
   }
   study_rank <- setNames(seq_along(study_order), study_order)
 
-  # old ref cluster -> reordered display cluster
+  # reference cluster label -> plotted label (its position in x)
   ref_old_to_new <- setNames(seq_len(G_ref), x)
   ref_reordered <- unname(ref_old_to_new[as.character(ref_vec)])
   names(ref_reordered) <- study_ids
 
-  # make sure cluster_cols has enough colors
+  # unnamed colours are keyed "1", "2", ...
   if (is.null(names(cluster_cols))) {
     names(cluster_cols) <- as.character(seq_along(cluster_cols))
   }
@@ -952,119 +950,6 @@ plot.cluster <- function(x,
     )
 }
 
-
-plot_shared_specific <- function(shared_lst,
-                                 specific_lst,
-                                 method_order = names(shared_lst),
-                                 col_shared = "#222222",
-                                 col_specific = "#9AA7B1") {
-
-  # count features
-  df <- data.frame(
-    method = method_order,
-    Shared = sapply(method_order, function(m) length(shared_lst[[m]])),
-    `Cluster-specific` = sapply(method_order, function(m) length(specific_lst[[m]])),
-    check.names = FALSE
-  )
-
-  # keep chosen order
-  df$method <- factor(df$method, levels = rev(method_order))
-
-  # left panel: shared
-  p1 <- ggplot(df, aes(x = Shared, y = method)) +
-    geom_col(fill = col_shared, width = 0.62) +
-    labs(title = "Shared signatures") +
-    theme_minimal() +
-    theme(
-      axis.title = element_blank(),
-      axis.text.y = element_text(size = 12),
-      panel.grid = element_blank(),
-      plot.title = element_text(size = 13, hjust = 0.5, face = "bold"),
-      plot.margin = margin(5.5, 10, 5.5, 5.5),
-      panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
-    )
-
-  # right panel: cluster-specific
-  p2 <- ggplot(df, aes(x = `Cluster-specific`, y = method)) +
-    geom_col(fill = col_specific, width = 0.62) +
-    labs(title = "Cluster-specific signatures") +
-    theme_minimal() +
-    theme(
-      axis.title = element_blank(),
-      axis.text.y = element_blank(),
-      panel.grid = element_blank(),
-      plot.title = element_text(size = 13, hjust = 0.5, face = "bold"),
-      plot.margin = margin(5.5, 5.5, 5.5, 10),
-      panel.border = element_rect(color = "black", fill = NA, linewidth = 1)
-    )
-
-  p1 + p2 + plot_layout(widths = c(1, 1))
-}
-
-
-plot_jaccard_shared_specific <- function(shared_lst,
-                                         specific_lst,
-                                         ref_method = "SMESH-PALM",
-                                         method_order = NULL,
-                                         cols = c("#F2F2F2", "#9ECAE1", "#3182BD")) {
-  if (!requireNamespace("ggplot2", quietly = TRUE)) {
-    stop("Package 'ggplot2' is required.")
-  }
-
-  if (!(ref_method %in% names(shared_lst)) || !(ref_method %in% names(specific_lst))) {
-    stop("ref_method must exist in both shared_lst and specific_lst.")
-  }
-
-  other_methods <- intersect(names(shared_lst), names(specific_lst))
-
-  if (is.null(method_order)) {
-    method_order <- other_methods
-  } else {
-    method_order <- method_order[method_order %in% other_methods]
-  }
-
-  df <- data.frame(
-    method = rep(method_order, 2),
-    type = rep(c("Shared signatures", "Cluster-specific signatures"), each = length(method_order)),
-    jaccard = c(
-      sapply(method_order, function(m) {
-        jaccard_index(shared_lst[[ref_method]], shared_lst[[m]])
-      }),
-      sapply(method_order, function(m) {
-        jaccard_index(specific_lst[[ref_method]], specific_lst[[m]])
-      })
-    ),
-    stringsAsFactors = FALSE
-  )
-
-  df$method <- factor(df$method, levels = rev(method_order))
-  df$type <- factor(df$type, levels = c("All-cluster shared", "Cluster-specific"))
-  df$label <- ifelse(is.na(df$jaccard), "NA", sprintf("%.2f", df$jaccard))
-
-  ggplot2::ggplot(df, ggplot2::aes(x = type, y = method, fill = jaccard)) +
-    ggplot2::geom_tile(color = "black", linewidth = 0.8, width = 1, height = 1) +
-    ggplot2::geom_text(ggplot2::aes(label = label), size = 6, fontface = "bold") +
-    ggplot2::scale_fill_gradientn(
-      colours = cols,
-      limits = c(0, 1),
-      breaks = c(0, 0.25, 0.5, 0.75, 1),
-      name = "Jaccard overlap",
-      na.value = "white"
-    ) +
-    ggplot2::scale_x_discrete(position = "top") +
-    ggplot2::theme_minimal() +
-    ggplot2::theme(
-      axis.title = ggplot2::element_blank(),
-      panel.grid = ggplot2::element_blank(),
-      axis.ticks = ggplot2::element_blank(),
-      axis.text.x = ggplot2::element_text(size = 14, angle = 0, hjust = 0.5, face = "bold"),
-      axis.text.y = ggplot2::element_blank(),
-      legend.title = ggplot2::element_text(size = 12),
-      legend.text = ggplot2::element_text(size = 10),
-      panel.border = ggplot2::element_rect(color = "black", fill = NA, linewidth = 1)
-    )
-}
-
 #' Signature counts and Jaccard overlap against a reference method.
 plot_panel_E_bar <- function(shared_lst,
                              specific_lst,
@@ -1127,6 +1012,11 @@ plot_panel_E_bar <- function(shared_lst,
 
   xmax_count <- max(df_count$value, na.rm = TRUE)
 
+  ## Extra room below the bottom row, the same in both panels so that their rows
+  ## line up; the legend of the Jaccard panel sits there, in the bottom-right
+  ## corner, clear of the bars above it.
+  y_expand <- expansion(add = c(0.85, 0.6))
+
   p_count <- ggplot(df_count, aes(x = value, y = method, fill = type)) +
     geom_col(width = 0.62, position = position_dodge(width = 0.75)) +
     geom_text(
@@ -1146,7 +1036,8 @@ plot_panel_E_bar <- function(shared_lst,
     scale_y_discrete(
       labels = function(lbl) {
         sapply(lbl, function(z) parse(text = lab_y[[as.character(z)]])[[1]])
-      }
+      },
+      expand = y_expand
     ) +
     scale_x_continuous(
       limits = c(0, xmax_count * 1.18),
@@ -1165,11 +1056,15 @@ plot_panel_E_bar <- function(shared_lst,
       legend.position = "none",
       axis.line.x = element_line(color = "black", linewidth = 0.6),
       axis.line.y = element_line(color = "black", linewidth = 0.6),
-      plot.margin = margin(t = 5.5, r = 12, b = 5.5, l = 5.5)
+      ## The last break can fall at the right end of the axis; its label then
+      ## extends past the panel, and with the left margin of the Jaccard panel
+      ## this keeps it clear of that panel's first label.
+      plot.margin = margin(t = 5.5, r = 30, b = 5.5, l = 5.5)
     )
 
   p_jaccard <- ggplot(df_jaccard, aes(x = value, y = method, fill = type)) +
     geom_col(width = 0.62, position = position_dodge(width = 0.75)) +
+    scale_y_discrete(expand = y_expand) +
     geom_text(
       aes(label = ifelse(value == 0, "", label)),
       position = position_dodge(width = 0.75),
@@ -1200,14 +1095,16 @@ plot_panel_E_bar <- function(shared_lst,
       plot.title = element_text(size = 24, face = "bold", hjust = 0.5),
       axis.line.x = element_line(color = "black", linewidth = 0.6),
       axis.line.y = element_line(color = "black", linewidth = 0.6),
-      ## Below the panel: inside it, the legend covered the bars and values of
-      ## the bottom rows whenever their overlap was large.
-      legend.position = "bottom",
-      legend.direction = "horizontal",
+      ## Inside the panel, stacked in its bottom-right corner (see y_expand).
+      legend.position = "inside",
+      legend.position.inside = c(0.99, 0.02),
+      legend.justification = c(1, 0),
+      legend.direction = "vertical",
+      legend.margin = margin(0, 0, 0, 0),
       legend.background = element_blank(),
       legend.box.background = element_blank(),
       legend.text = element_text(size = 18),
-      plot.margin = margin(t = 5.5, r = 25, b = 5.5, l = 12)
+      plot.margin = margin(t = 5.5, r = 25, b = 5.5, l = 30)
     )
 
   p_count + p_jaccard + plot_layout(widths = c(1.55, 1.55))
@@ -1217,7 +1114,7 @@ plot_panel_E_bar <- function(shared_lst,
 #' spread.
 #'
 #' `df$type` is "ALL" for the all-data fit; every other value is treated as a
-#' leave-one-context-out run and labelled "LOCO" (older scripts wrote "LODO").
+#' leave-one-context-out run and labelled "LOCO".
 #'
 #' @param G_grid the candidate numbers of clusters; the y axis covers all of
 #'   them, so that a candidate no fit selected still has its tick.
@@ -1323,17 +1220,6 @@ plot_G_box <- function(df, method_order = NULL, G_grid = NULL) {
 #  6. Cluster-stability helpers
 # =============================================================================
 
-#' Relabel clusters C1, C2, ... from largest to smallest.
-relabel_cluster_by_size <- function(df) {
-  cl_map <- df %>%
-    dplyr::count(cluster_raw, name = "n") %>%
-    dplyr::arrange(desc(n), cluster_raw) %>%
-    dplyr::mutate(cluster_label = paste0("C", dplyr::row_number())) %>%
-    dplyr::select(cluster_raw, cluster_label)
-
-  df %>% dplyr::left_join(cl_map, by = "cluster_raw")
-}
-
 #' Co-clustering frequency across leave-one-out runs.
 #'
 #' @param cluster_list list of named cluster vectors, one per run.  Studies held
@@ -1384,7 +1270,7 @@ jaccard_index <- function(x, y) {
 retain_membership <- function(vec1, vec2) {
   stopifnot(length(vec1) == length(vec2))
 
-  # if named, require same names (same studies)
+  # if named, the two vectors must cover the same studies in the same order
   if (!is.null(names(vec1)) || !is.null(names(vec2))) {
     stopifnot(identical(names(vec1), names(vec2)))
   }
@@ -1401,13 +1287,13 @@ retain_membership <- function(vec1, vec2) {
   tab_sq <- matrix(0, n, n)
   tab_sq[1:nr, 1:nc] <- as.matrix(tab)
 
-  # nonnegative cost
   cost <- max(tab_sq) - tab_sq
 
-  # Hungarian assignment: one-to-one between rows and cols (including dummy padded ones)
-  assignment <- clue::solve_LSAP(cost)  # assignment[i] = chosen column for row i
+  # Hungarian assignment, one-to-one between rows and columns (padding included);
+  # assignment[i] is the column matched to row i
+  assignment <- clue::solve_LSAP(cost)
 
-  # Build mapping only for REAL columns (original vec2 clusters)
+  # Mapping for the real vec2 clusters only, not the padding
   real_row_names <- rownames(tab)
   real_col_names <- colnames(tab)
 
@@ -1417,16 +1303,15 @@ retain_membership <- function(vec1, vec2) {
   for (i in seq_len(nr)) {
     j <- as.integer(assignment[i])
     if (j <= nc) {
-      # vec1 cluster (row i) matched to vec2 cluster (col j)
       map[j] <- real_row_names[i]
     }
   }
 
-  # Relabel vec2 using mapping; unmatched vec2 clusters become NA
+  # Relabel vec2; a vec2 cluster with no vec1 partner becomes NA
   vec2_aligned <- map[as.character(f2)]
   names(vec2_aligned) <- names(vec2)
 
-  # Per-study 0/1 (NA mapping => 0 by default)
+  # Per-study 0/1; a study in an unmatched vec2 cluster counts as not retained
   keep <- as.integer(as.character(f1) == vec2_aligned)
   keep[is.na(keep)] <- 0L
   names(keep) <- names(vec1)
@@ -1439,7 +1324,8 @@ retain_membership <- function(vec1, vec2) {
   )
 }
 
-#' Map another method's clusters onto the reference clusters, in display order.
+#' Match another method's clusters one-to-one to the reference clusters by the
+#' Hungarian algorithm on their overlap table.
 map_cluster_to_ref_order <- function(ref_cluster,
                                      tag_cluster,
                                      ref_order = sort(unique(ref_cluster))) {
@@ -1472,9 +1358,8 @@ map_cluster_to_ref_order <- function(ref_cluster,
     stop("Package 'clue' is required. Please install it with install.packages('clue').")
   }
 
-  ## assignment[i] is the tag column matched to reference row i, so the mapping
-  ## has to be filled by scattering ref_order into those columns - indexing
-  ## `ref_order[assignment]` instead silently applies the inverse permutation.
+  ## assignment[i] is the tag column matched to reference row i, so ref_order is
+  ## scattered into those columns (`ref_order[assignment]` would be the inverse).
   assignment <- clue::solve_LSAP(max(ordered_tab) - ordered_tab)
 
   # tag cluster j -> reference cluster

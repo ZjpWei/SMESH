@@ -1,20 +1,26 @@
 # =============================================================================
-#   Make_TableS2.R  --  regenerate Supplementary Table S2 (pan-tumor studies)
+#   Make_TableS2.R  --  Supplementary Table S2 (pan-tumor studies)
 # =============================================================================
-#  One row per study-tumor case-control comparison actually used in the
-#  pan-tumor analysis (25 rows over 25 projects, 11 tumor types).  Each project
+#  One row per study-tumor case-control comparison used in the pan-tumor
+#  analysis (24 rows over 24 projects, 11 tumor types).  Each project
 #  contributes one row, so no control appears in two rows.
 #
-#  Read directly from HGMT_analysis/Data/HGMT_16S.Rdata, the object the
-#  analysis was run on.  HGMT_info.xlsx is NOT used: it still lists 19 tumor
-#  types (including four no longer modelled) and its N.taxa column matches
-#  neither the raw nor the filtered genus count of any current study.
+#  The count tables, metadata and adjustment covariates are read from
+#  HGMT_analysis/Data/HGMT_16S.Rdata and restricted to the datasets, runs and
+#  genera of HGMT_analysis.Rdata, the object the analysis is fitted on.
 #
-#  "No. taxa" is the number of genera in the analysis feature set reaching 10%
-#  prevalence in that study, i.e. the genera estimable there.
+#  Every count is taken after filtering, on the data every method is given:
+#  "No. cases" and "No. controls" count the runs the analysis uses (the runs of
+#  HGMT_analysis.Rdata, less those with no read in the analysis genera their
+#  study can estimate, as in Analysis/3_summary_statistics.R), and "No. taxa"
+#  is the number of analysis genera with prevalence above 10% in that study,
+#  i.e. the genera estimable there.
 #
-#  NOTE the assay column reports HGMT's per-sample `Assay type`, which is WGS
-#  for PRJEB38625 and PRJEB6070 even though those batches are named *_16S.
+#  Columns follow the Table S2 layout of the paper:
+#    Tumor type | Project ID | Adjusted variables
+#               | No. cases | No. controls | No. taxa
+#
+#  Writes ./Figure/TableS2_pan_tumor.tex and ./Figure/TableS2_pan_tumor.csv.
 # =============================================================================
 
   rm(list = ls())
@@ -29,36 +35,28 @@
 
   ctx_of <- function(k) str_remove(k, "^PRJ[A-Z0-9-]+(?:_(?:16S|WGS|PE|SE))?_")
 
-  ## Display labels, identical to the ones drawn in the figures.
-  ## SOURCE OF TRUTH: HGMT_analysis/Figure_HGMT.R (`rename_map`).
-  ## Types absent from the map keep their pipeline name (Melanoma), exactly as
-  ## dplyr::recode leaves them in the figure.
+  ## Display labels, the same as `rename_map` in Rscript/Figure5.R.  Types
+  ## absent from the map keep their pipeline name (Melanoma), as dplyr::recode
+  ## leaves them in the figure.
   rename_map <- c(
     "Esophageal Squamous Cell Carcinoma" = "Esophageal ESCC",
     "Acute Lymphoblastic Leukemia"       = "Hematologic ALL",
     "Non-Small-Cell Lung Cancer"         = "Lung NSCLC",
     "Hepatocellular Carcinoma"           = "Liver HCC",
-    "Pancreatic Ductal Adenocarcinoma"   = "Pancreatic PDAC",
     "Colorectal Cancer"                  = "Colorectal cancer",
-    "Colorectal Polyps"                  = "Colorectal polyps",
     "Breast Cancer"                      = "Breast cancer",
     "Brain Tumor"                        = "Brain tumor",
-    "Brain Metastasis"                   = "Brain metastases",
     "Thyroid Cancer"                     = "Thyroid cancer",
     "Endometrial Cancer"                 = "Endometrial cancer",
     "Gastric Cancer"                     = "Gastric cancer")
 
-  ## PRJNA626591 reports glioma, meningioma and brain metastasis against one
-  ## control group.  So that no control is used twice it contributes a single
-  ## comparison, "Brain Tumor" (glioma + meningioma, displayed as "Brain tumor"),
-  ## and brain metastasis is left out; see `shared_control_rule` in
-  ## Analysis/0_preprocessing.R.
+  ## PRJNA626591 contributes one comparison, "Brain Tumor" (glioma and
+  ## meningioma against the project's control group, displayed as "Brain
+  ## tumor"); see `shared_control_rule` in Analysis/0_preprocessing.R.
   fix_label <- function(x) dplyr::recode(x, !!!rename_map)
 
-  ## Feature set and dataset list come from the processed object the analysis was
-  ## fitted on, rather than being recomputed here, so the table cannot drift from
-  ## the fit when the filter constants change.  Point ANALYSIS_FILE at the object
-  ## the current analysis uses.
+  ## The feature set and the datasets are read from the object the analysis is
+  ## fitted on rather than recomputed here, so the table follows the fit.
   ANALYSIS_FILE <- "HGMT_analysis/Data/HGMT_analysis.Rdata"
 
   a <- new.env(); load(ANALYSIS_FILE, envir = a)
@@ -71,9 +69,9 @@
             "  [", length(dropped), " datasets]")
   otu <- otu[keep_ds]; mt <- mt[keep_ds]; ca <- ca[intersect(names(ca), keep_ds)]
 
-  ## Count only the samples the analysis was fitted on.  The sample-level filter
-  ## in Analysis/0_preprocessing.R removes runs with no read in any analysis
-  ## genus, so meta_final still holds a few runs that meta_filter does not.
+  ## Keep only the runs of meta_filter.  meta_final also holds the runs that the
+  ## sample filter of Analysis/0_preprocessing.R removes (no read in any
+  ## analysis genus).
   for (k in keep_ds) {
     in_fit <- as.character(mt[[k]]$`Run ID`) %in% as.character(a$meta_filter[[k]]$`Run ID`)
     stopifnot(nrow(otu[[k]]) == nrow(mt[[k]]),
@@ -82,24 +80,32 @@
     otu[[k]] <- otu[[k]][in_fit, , drop = FALSE]
   }
 
+  ## Analysis/3_summary_statistics.R then removes a run with no read in the
+  ## analysis genera its study can estimate (prevalence above 10% there and a
+  ## count that varies), for every method; the counts below are taken after it.
+  estimable <- function(Y) colnames(Y)[colMeans(Y != 0) > 0.1 & apply(Y, 2, var) > 0]
+  analysis_genera <- function(k) otu[[k]][, intersect(colnames(otu[[k]]), feature_ID), drop = FALSE]
+  for (k in keep_ds) {
+    Y <- analysis_genera(k)
+    empty <- rowSums(Y[, estimable(Y), drop = FALSE]) == 0
+    mt[[k]]  <- mt[[k]][!empty, , drop = FALSE]
+    otu[[k]] <- otu[[k]][!empty, , drop = FALSE]
+  }
+
   pretty_cov <- c(age = "Age", sex = "Sex", BMI = "BMI", country = "Country")
 
   tab <- bind_rows(lapply(names(otu), function(k) {
-    d  <- otu[[k]]; md <- mt[[k]]
+    md <- mt[[k]]
     adj <- ca[[k]]
     adj_vars <- if (is.null(adj) || ncol(adj) == 0) "--" else
       paste(sort(unname(pretty_cov[colnames(adj)])), collapse = ", ")
-    assay <- unique(as.character(md$`Assay type`))
-    assay <- ifelse(assay == "16", "16S", assay)
     tibble(
       `Tumor type`         = unname(fix_label(ctx_of(k))),
       `Project ID`         = gsub("-", ", ", as.character(md$`Project ID`[1])),
-      `Assay type`         = paste(sort(unique(assay)), collapse = ", "),
       `Adjusted variables` = adj_vars,
       `No. cases`          = sum(md$`Phenotype name` != "Health"),
       `No. controls`       = sum(md$`Phenotype name` == "Health"),
-      `No. taxa`           = length(intersect(feature_ID,
-                                              colnames(d)[colMeans(d != 0) >= 0.1]))
+      `No. taxa`           = length(estimable(analysis_genera(k)))
     )
   })) %>% arrange(`Tumor type`, `Project ID`)
 
@@ -110,8 +116,8 @@
       "| projects:", length(unique(tab$`Project ID`)),
       "| tumour types:", length(unique(tab$`Tumor type`)),
       "| distinct samples:", length(unique(ids)),
-      "| column sum:", sum(tab$`No. cases`) + sum(tab$`No. controls`), "\n")
-  cat("assay mix:\n"); print(table(tab$`Assay type`))
+      "| column sum:", sum(tab$`No. cases`) + sum(tab$`No. controls`),
+      "| analysis genera:", length(feature_ID), "\n")
 
   write.csv(tab, out_csv, row.names = FALSE)
 
@@ -141,9 +147,9 @@
     "\\centering",
     "\\caption*{\\textbf{Table S2}: List of studies for the pan-tumor application.}",
     "\\resizebox{\\textwidth}{!}{",
-    "\\begin{tabular}{llllrrr}",
+    "\\begin{tabular}{lllrrr}",
     "\\toprule",
-    "Tumor type & Project ID & Assay type & Adjusted variables & No. cases & No. controls & No. taxa \\\\",
+    "Tumor type & Project ID & Adjusted variables & No. cases & No. controls & No. taxa \\\\",
     "\\midrule",
     body,
     "\\bottomrule",
@@ -152,11 +158,12 @@
     paste0("\\caption*{\\footnotesize The analysis comprises ", nrow(tab),
            " case--control comparisons from ", length(unique(tab$`Project ID`)),
            " projects across ", length(unique(tab$`Tumor type`)), " tumor types and ",
-           n_distinct, " samples, counted after sample- and feature-level filtering. ",
+           format(n_distinct, big.mark = ","), " samples, counted after sample- and ",
+           "feature-level filtering. ",
            share_txt,
            "Adjusted variables were selected per study by a within-study imbalance test; ",
-           "``--'' denotes no adjustment. No. taxa is the number of genera estimable in ",
-           "that study.}"),
+           "``--'' denotes no adjustment. No. taxa is the number of the ", length(feature_ID),
+           " analysis genera with prevalence above 10\\% in that study.}"),
     "\\end{table}")
 
   writeLines(tex, out_tex)

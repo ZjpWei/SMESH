@@ -1,33 +1,38 @@
 # =============================================================================
-#   Make_TableS3.R  --  regenerate Supplementary Table S3 (colorectal neoplasia)
+#   Make_TableS3.R  --  Supplementary Table S3 (colorectal neoplasia)
 # =============================================================================
 #  One row per study-stage stratum used in the colorectal neoplasia analysis
 #  (26 strata from 12 studies).
 #
-#  STUDY NAMING.  The SegataLab repository ships files named with
+#  STUDY NAMES.  The SegataLab repository names its files with
 #  curatedMetagenomicData-style dataset identifiers (WirbelJ_2018, YuJ_2015,
-#  NSHII, ...).  Piccinno et al. (2025) label the same datasets by citation year
-#  in their figures, and two of them differ from the dataset identifier:
+#  NSHII, ...).  The table gives each study two names instead, both defined
+#  below: the label drawn in Figure 6 (`study_fig`) and the designation of
+#  Piccinno et al. (2025) (`study_paper`), which cites a study by its
+#  publication year and numbers the cohorts sequenced there.  The year or the
+#  name differs from the identifier for:
 #
 #      repository file        Piccinno et al. (2025)
 #      ------------------     ----------------------
 #      WirbelJ_2018       ->  Wirbel, J. (2019)
 #      YuJ_2015           ->  Yu, J. (2017)
-#      NSHII              ->  NHSII  (Cohort 5; Nurses' Health Study II)
-#      IIGM_TU            ->  IIGM TUCRC (Cohort 6)
 #      ONCOBIOME_IIGM_CZ  ->  Cohort 3
 #      ONCOBIOME_IIGM_IT  ->  Cohort 4
-#
-#  The dataset identifiers are not wrong - WirbelJ_2018 and YuJ_2015 are the
-#  conventional identifiers, and the year refers to the data rather than the
-#  publication - but the table should match the source publication, so the
-#  published labels are used here and the identifier is kept alongside.
+#      NSHII              ->  Cohort 5 (Nurses' Health Study II, NHSII)
+#      IIGM_TU            ->  Cohort 6
 #
 #  "No. taxa" is the number of species with an estimable PALM association in
 #  that stratum (non-missing estimate in Summary_stat_SMESH.Rdata), the same
-#  definition as Tables S1 and S2.  It can be smaller than the number of the 260
-#  species merely present there, because PALM needs a species in at least 10%
-#  of the stratum's samples.
+#  definition as Tables S1 and S2.  It can be smaller than the number of the 273
+#  species merely present there, because a species is estimated only where its
+#  prevalence in the stratum is above 10%.
+#
+#  Columns follow the Table S3 layout of the paper:
+#    CRC stage | Project ID (the label drawn in Figure 6)
+#              | Project ID in original paper (Piccinno et al. 2025)
+#              | No. cases | No. controls | No. taxa
+#
+#  Writes ./Figure/TableS3_colorectal.tex and ./Figure/TableS3_colorectal.csv.
 # =============================================================================
 
   rm(list = ls())
@@ -45,22 +50,20 @@
   keep <- rownames(mdl$disease$W)
   stopifnot(all(keep %in% names(ss)))
 
-  ## The 260 species carried into the analysis.
+  ## The 273 analysis species: prevalence above 10% in at least 23 strata, the
+  ## rule of Analysis/0_preprocessing.R.
   feature_ID <- names(which(table(unlist(lapply(ot, function(d)
-    colnames(d)[colMeans(d != 0) >= 0.1]))) >= 23))
+    colnames(d)[colMeans(d != 0) > 0.1]))) >= 23))
 
   ## Two names per study.
   ##
-  ##  study_paper : the designation used by Piccinno et al. (2025).  Three of the
-  ##                repository identifiers carry the wrong year or a typo:
-  ##                  WirbelJ_2018 -> WirbelJ_2019   (Nat Med 2019)
-  ##                  YuJ_2015     -> YuJ_2017       (Gut 2017)
-  ##                  NSHII        -> NHSII          (Nurses' Health Study II)
-  ##                The four newly sequenced cohorts are Cohorts 3-6 there.
+  ##  study_paper : the designation used by Piccinno et al. (2025).
   ##
-  ##  study_fig   : the short label drawn in Figure 6.  MUST match the
-  ##                `rename_study` map in CRC_analysis/Figure_CRC.R - if one
-  ##                changes, change the other.
+  ##  study_fig   : the short label drawn in Figure 6.  It carries the
+  ##                publication year (WirbelJ_2019, YuJ_2017), the NHSII
+  ##                abbreviation and shorter cohort names.  MUST match the
+  ##                `rename_study` map in Rscript/Figure6.R - if one changes,
+  ##                change the other.
   study_paper <- c(
     "FengQ_2015"        = "Feng, Q. (2015)",
     "GuptaA_2019"       = "Gupta, A. (2019)",
@@ -96,8 +99,8 @@
     sid <- sub(":.*$", "", k)
     tibble(
       `CRC stage`     = unname(stage_label[sub("^.*:", "", k)]),
-      `Study`         = unname(study_paper[sid]),
-      `Label in Fig. 6` = unname(study_fig[sid]),
+      `Project ID`    = unname(study_fig[sid]),
+      `Project ID in original paper` = unname(study_paper[sid]),
       `No. cases`     = sum(z$Group == 1),
       `No. controls`  = sum(z$Group == 0),
       `No. taxa`      = length(intersect(feature_ID,
@@ -105,14 +108,14 @@
     )
   })) %>%
     mutate(`CRC stage` = factor(`CRC stage`, levels = c("Adenoma", "Early", "Late"))) %>%
-    arrange(`CRC stage`, Study)
+    arrange(`CRC stage`, `Project ID in original paper`)
 
-  if (anyNA(tab$Study) || anyNA(tab$`Label in Fig. 6`))
+  if (anyNA(tab$`Project ID`) || anyNA(tab$`Project ID in original paper`))
     stop("unmapped study identifier")
 
   print(as.data.frame(tab), row.names = FALSE)
   ids <- unlist(lapply(md[keep], function(z) as.character(z$SampleID)))
-  cat("\nstrata:", nrow(tab), "| studies:", length(unique(tab$Study)),
+  cat("\nstrata:", nrow(tab), "| studies:", length(unique(tab$`Project ID`)),
       "| samples:", length(unique(ids)),
       "| column sum:", sum(tab$`No. cases`) + sum(tab$`No. controls`), "\n")
 
@@ -130,19 +133,20 @@
         "\\resizebox{\\textwidth}{!}{",
     "\\begin{tabular}{lllrrr}",
     "\\toprule",
-        "CRC stage & Study & Fig.~6 label & No. cases & No. controls & No. taxa \\\\",
+    paste0("CRC stage & Project ID & Project ID in original paper ",
+           "\\cite{piccinno2025pooled} & No. cases & No. controls & No. taxa \\\\"),
     "\\midrule",
     body,
     "\\bottomrule",
     "\\end{tabular}",
     "}",
-    paste0("\\caption*{\\footnotesize Study designations follow Piccinno et al. (2025); ",
-           "``Label in Fig.~6'' is the short name drawn in the main figure. ",
-           "The analysis comprises ", nrow(tab), " study--stage strata from ",
-           length(unique(tab$Study)), " studies and ", length(unique(ids)),
-           " samples. Controls were partitioned across the stage strata of a study, so no ",
-           "sample contributes to more than one stratum. No. taxa is the number of species ",
-           "with an estimable association in that stratum.}"),
+    paste0("\\caption*{\\footnotesize The analysis comprises ", nrow(tab),
+           " study--stage strata from ", length(unique(tab$`Project ID`)), " studies (",
+           format(length(unique(ids)), big.mark = ","), " samples), counted after sample- ",
+           "and feature-level filtering. Controls were divided between the stage strata of ",
+           "a study, so no sample appears in more than one row. No. taxa is the number of ",
+           "the ", length(feature_ID), " analysis species with prevalence above 10\\% in ",
+           "that stratum.}"),
     "\\end{table}")
 
   writeLines(tex, out_tex)

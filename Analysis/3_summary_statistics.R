@@ -2,24 +2,31 @@
 #   3_summary_statistics.R  --  per-context association summaries
 # =============================================================================
 #  Takes the processed data from 0_preprocessing.R, runs one differential-
-#  abundance back-end per dataset, and writes the Summary_stat_*.Rdata files that
-#  4_real_data_analysis.R consumes.
+#  abundance method per dataset, and writes the Summary_stat_*.Rdata files that
+#  4_real_data_analysis.R, 6_comparison_models.R and 7_skm_shc_gap.R read.
 #
 #  One rule for the three applications and for every method:
 #
 #    1. FILTER FIRST.  The analysis features are decided before any method runs,
-#       from prevalence alone, and every count table is reduced to them.
-#         pan-disease  species with prevalence > 10% in at least one project of a
-#                      disease, for more than 8 diseases (decided here)
-#         pan-tumor    the genera fixed by 0_preprocessing.R (10% prevalence in
-#                      at least 5 tumour types)
-#         colorectal   the species fixed by 0_preprocessing.R (10% prevalence in
-#                      at least 23 strata)
-#       A sample with no read in any analysis feature cannot be analysed and is
-#       removed for every method.
-#    2. THEN THE SUMMARY STATISTICS, on the reduced tables.  All five methods see
-#       the same features and the same samples.  Within a dataset each method
-#       fits the features that are prevalent enough there (10%).
+#       from prevalence alone: a feature is kept if its prevalence is above 10%
+#       in at least one dataset of a context, in at least X contexts.
+#         pan-disease  species, X = 9 of 12 diseases (applied here)
+#         pan-tumor    genera, X = 5 of 11 tumour types (applied by 0_preprocessing.R)
+#         colorectal   species, X = 23 of 26 strata (applied by 0_preprocessing.R)
+#       Every count table is reduced to them.  A sample with no read in any
+#       analysis feature, or in those its dataset can estimate, cannot be
+#       analysed and is removed for every method.
+#    2. THEN THE SUMMARY STATISTICS.  Every method is given, for each dataset, the
+#       analysis features with prevalence above 10% and a count that varies in
+#       that dataset (`dataset_of()`), so all five methods see the same features
+#       and the same samples.  The methods' own feature filters are switched
+#       off: PALM and Melody prev.filter = 0, ANCOMBC2 prv_cut = 0 and
+#       lib_cut = 0, LinDA prev.filter, mean.abund.filter and
+#       max.abund.filter = 0, MaAsLin3 min_abundance, min_prevalence,
+#       zero_threshold and min_variance = 0.
+#       ANCOMBC2 fits the nonzero counts and reports the features that pass its
+#       pseudo-count sensitivity analysis, its check that an estimate does not
+#       depend on how the zeros are handled.
 #    3. PALM is given the sequencing depth of the table BEFORE the feature filter,
 #       so removing a feature does not change the relative abundance of the ones
 #       that stay.  Its shifts (relative -> absolute scale) are tuned jointly over
@@ -29,10 +36,18 @@
 #       fixed-effect meta-analysis.  Colorectal: the strata are the contexts.
 #
 #  Because the PALM shifts are tuned jointly, they depend on the set of features
-#  PALM is given.  Deciding the features first makes that set the analysis set.
+#  PALM is given; deciding the features first makes that set the analysis set.
 #
 #  ANCOMBC2, MaAsLin3 and LinDA adjust for the same covariates as PALM in each
 #  dataset (see `design_of()`).
+#
+#  Repeated samples from one participant (pan-disease, `cluster.rds`): PALM and
+#  Melody are given the participant of every sample, and ANCOMBC2, MaAsLin3 and
+#  LinDA fit a participant random intercept, (1 | subject).
+#
+#  Every method reports absolute-abundance associations: PALM through its tuned
+#  shifts, ANCOMBC2 and LinDA through their own bias correction, and MaAsLin3
+#  by subtracting the median coefficient of the dataset (subtract_median).
 #
 #  Usage, from the project root:
 #      Rscript Analysis/3_summary_statistics.R <application> <method>
@@ -47,30 +62,34 @@
 #  (pan-disease), 3 min (pan-tumor), 10 min (colorectal); ANCOMBC2 and MaAsLin3
 #  fit a model per dataset and take about as long.
 #
-#  Output:  <app>/Data/Summary_stat_<method>.Rdata     context level
+#  Output:  <app>/Data/Summary_stat_<method>.Rdata     context level (Melody: per
+#                                                       dataset); names in OUT_FILE
 #           <app>/Data/summary_stat.rds                 per dataset, PALM
-#           <app>/Data/summary_stat_<method>.rds        per dataset, other back-ends
+#           <app>/Data/summary_stat_<method>.rds        per dataset, other methods
+#           <app>/Data/MaAsLin3/<dataset>/              MaAsLin3's own output
 #
-#  The per-dataset files are written only where datasets are pooled (pan-disease
-#  and pan-tumor).  Tables S1 and S2 need them: they report the taxa each
-#  individual study could estimate, which the pooled object no longer carries.
+#  The per-dataset .rds files are written only where datasets are pooled
+#  (pan-disease and pan-tumor).  Make_TableS1.R reads the pan-disease PALM file
+#  for the number of taxa each study can estimate, which the pooled object does
+#  not carry.
 #
-#  Re-running a cell overwrites the file the saved model fits were made on.  The
-#  cells reproduce the files in <app>/Data exactly, including the order of the
-#  contexts, which is the order the leave-one-context-out runs are numbered in.
+#  Running a cell overwrites the summary file the model fits read.  The order of
+#  the contexts in the PALM file is the order in which the leave-one-context-out
+#  runs are numbered; 4_real_data_analysis.R puts the other methods' contexts in
+#  that order.
 # =============================================================================
 
   rm(list = ls())
 
   library(dplyr)
-  library(tibble)
   library(stringr)
 
   ## ---- per-application settings ----------------------------------------------
   ## `context_of` maps a per-dataset key to the context the paper reports.  For
   ## colorectal the strata ARE the contexts, so there is no meta-analysis step;
   ## for the other two, PALM::palm.meta.summary() pools the datasets of one
-  ## disease / tumour type into a single context-level summary.
+  ## disease / tumour type into a single context-level summary.  `obj` is the
+  ## name of the object in each output file.
   APPS <- list(
     GMrepo = list(
       data_dir  = "./GMrepo_analysis/Data",
@@ -99,7 +118,7 @@
     CRC = list(
       data_dir  = "./CRC_analysis/Data",
       source    = "CRC_analysis.Rdata",        # otu_filter, meta_filter, depth
-      min_ctx   = NA,       # feature set already fixed by 0_preprocessing.R (260)
+      min_ctx   = NA,       # feature set fixed by 0_preprocessing.R (273 species)
       prev_cut  = 0.1,
       correct   = "tune",
       meta      = FALSE,    # strata are the contexts
@@ -121,10 +140,10 @@
          "  Rscript Analysis/3_summary_statistics.R CRC PALM")
   app <- args[1]; method <- args[2]
 
-  ## Optional, for running a variant of an application without touching the
-  ## published outputs.  args[3] overrides the processed-data file the variant
-  ## reads, args[4] is appended to every file this script writes.  With both
-  ## omitted the behaviour is exactly as before.
+  ## Optional, for running a variant of an application without overwriting the
+  ## outputs above: args[3] replaces the processed-data file (`source`, HGMT and
+  ## CRC), and args[4] is appended to the name of every file and folder this
+  ## script writes.
   ##   Rscript Analysis/3_summary_statistics.R HGMT PALM HGMT_analysis_alt.Rdata _alt
   src_override <- if (length(args) >= 3 && nzchar(args[3])) args[3] else NULL
   tag          <- if (length(args) >= 4 && nzchar(args[4])) args[4] else ""
@@ -146,8 +165,8 @@
 # =============================================================================
 #  1. Load the processed data; decide the analysis features FIRST
 # =============================================================================
-#  Each application arrives in a different shape, so this section normalises all
-#  three to the same objects:
+#  The three applications are stored differently; this section brings all three
+#  to the same objects:
 #    otu_filter    per dataset count matrix, samples x analysis features
 #    depth         per dataset sequencing depth, from BEFORE the feature filter
 #    meta_filter   per dataset metadata, aligned to otu_filter
@@ -157,7 +176,7 @@
 #    feature_ID    the analysis features
 #    row_ID        rows of the per-dataset matrices of ANCOMBC2, MaAsLin3, LinDA
 
-  clust <- list(); palm_rows <- NULL
+  clust <- list()
 
   if (app == "CRC") {
 
@@ -178,15 +197,15 @@
 
   } else if (app == "HGMT") {
 
-    ## The filtered object 0_preprocessing.R writes: already reduced to the
-    ## genera the analysis uses, so the feature set is read, not re-derived.
+    ## 0_preprocessing.R has already reduced the tables to the analysis genera
+    ## (`feature_ID`).
     e <- new.env(); load(file.path(cfg$data_dir, cfg$source), envir = e)
     otu_filter <- e$otu_filter
     feature_ID <- e$feature_ID
     row_ID     <- feature_ID
     cov_adjust <- e$covariate.adjust_filter
 
-    ## Depth over ALL genera, from the unfiltered tables of 0_preprocessing.R.
+    ## Depth over all genera, from the unfiltered tables of 0_preprocessing.R.
     raw <- new.env(); load(file.path(cfg$data_dir, "HGMT_16S.Rdata"), envir = raw)
     stopifnot(all(names(otu_filter) %in% names(raw$otu_final)))
     depth <- lapply(setNames(names(otu_filter), names(otu_filter)), function(d) {
@@ -242,16 +261,17 @@
             " above ", 100 * cfg$prev_cut, "% prevalence in some project",
             "  (in more than ", cfg$min_ctx, " diseases)")
 
-    ## Rows of the output matrices.  They are wider than the analysis set, with
-    ## NA outside it, so that the files keep one layout whatever the set is:
-    ##   back-ends  every species in the data
-    ##   PALM       every species above the prevalence cut in some project, in
-    ##              the order the projects list them
+    ## Rows of the output matrices, a superset of the analysis species with NA
+    ## outside them:
+    ##   ANCOMBC2, MaAsLin3, LinDA  every species in the data
+    ##   PALM                       every species above the prevalence cut in
+    ##                              some project, in the order the projects list
+    ##                              them
     row_ID    <- species_all
     palm_rows <- unique(unlist(lapply(rel.abd, function(Y)
       colnames(Y)[colMeans(Y != 0) > cfg$prev_cut])))
 
-    ## ---- reduce the tables, keeping the depth over ALL species --------------
+    ## ---- reduce the tables, keeping the depth over all species --------------
     otu_filter <- list(); depth <- list(); meta_filter <- list(); cov_adjust <- list()
     for (d in names(rel.abd)) {
       Y    <- rel.abd[[d]]
@@ -272,6 +292,23 @@
       if (!is.null(cluster[[d]])) clust[[d]]      <- cluster[[d]][keep]
     }
     grp_of <- function(d) d$disease
+  }
+
+  ## Nor can a sample with no read in the analysis features its dataset can
+  ## estimate (prevalence above 10% there and a count that varies, see
+  ## `dataset_of()`); it is removed for every method.
+  for (d in names(otu_filter)) {
+    Y <- otu_filter[[d]]
+    est <- colMeans(Y != 0) > cfg$prev_cut & apply(Y, 2, var) > 0
+    empty <- rowSums(Y[, est, drop = FALSE]) == 0
+    if (!any(empty)) next
+    message("  ", d, ": ", sum(empty), " sample(s) with no reads in the features this dataset can estimate removed (",
+            paste(rownames(Y)[empty], collapse = ", "), ")")
+    otu_filter[[d]]  <- Y[!empty, , drop = FALSE]
+    depth[[d]]       <- depth[[d]][!empty]
+    meta_filter[[d]] <- meta_filter[[d]][!empty, , drop = FALSE]
+    if (!is.null(cov_adjust[[d]])) cov_adjust[[d]] <- cov_adjust[[d]][!empty, , drop = FALSE]
+    if (!is.null(clust[[d]]))      clust[[d]]      <- clust[[d]][!empty]
   }
 
   message("  contexts: ", length(unique(context_of)),
@@ -300,16 +337,24 @@
     list(est = m, stderr = m, n = n)
   }
 
-  ## The per-dataset matrix each non-PALM back-end is given: the analysis
-  ## features this dataset can actually fit.
+  ## The per-dataset matrix every method is given: the analysis features with
+  ## prevalence above 10% and a count that varies in this dataset.
   dataset_of <- function(d) {
     Y <- otu_filter[[d]]
     keep <- intersect(feature_ID,
-                      colnames(Y)[colMeans(Y != 0) >= cfg$prev_cut & apply(Y, 2, var) > 0])
+                      colnames(Y)[colMeans(Y != 0) > cfg$prev_cut & apply(Y, 2, var) > 0])
     Y[, keep, drop = FALSE]
   }
 
-  ## Model terms for the non-PALM back-ends in dataset `d`: disease status plus
+  ## Participant of each of `samples` in dataset `d`, or NULL where the samples
+  ## of `d` are independent.
+  subject_of <- function(d, samples) {
+    if (is.null(clust_arg[[d]])) return(NULL)
+    stopifnot(all(samples %in% names(clust_arg[[d]])))
+    factor(clust_arg[[d]][samples])
+  }
+
+  ## Model terms of ANCOMBC2, MaAsLin3 and LinDA in dataset `d`: disease status plus
   ## the covariates PALM adjusts for in that dataset (none where it adjusts for
   ## none), on the same samples.  Character covariates become factors.
   design_of <- function(d) {
@@ -318,12 +363,21 @@
     if (!is.null(cv) && ncol(cv) > 0) {
       cv <- as.data.frame(cv)[rownames(otu_filter[[d]]), , drop = FALSE]
       cv[] <- lapply(cv, function(x) if (is.character(x)) factor(x) else x)
-      stopifnot(!"disease" %in% names(cv), identical(make.names(names(cv)), names(cv)))
+      stopifnot(!any(c("disease", "subject") %in% names(cv)),
+                identical(make.names(names(cv)), names(cv)))
       m <- cbind(m, cv)
     }
     m
   }
   terms_of <- function(m) paste(names(m), collapse = " + ")   # "disease + host_age + sex"
+
+  ## One progress line per dataset.  A dataset whose fit fails contributes no
+  ## estimate, and the error is shown.
+  report <- function(d, fit) {
+    message("    ", d, " (", which(names(otu_filter) == d), "/", length(otu_filter), ")",
+            if (inherits(fit, "try-error"))
+              paste0("  FAILED: ", conditionMessage(attr(fit, "condition"))) else "")
+  }
 
   ## Pool the per-dataset summaries of one context with a fixed-effect PALM
   ## meta-analysis.  Applications whose datasets already are contexts skip this.
@@ -343,8 +397,8 @@
     out
   }
 
-  ## Nothing outside the analysis features carries an estimate.  The tables were
-  ## reduced before the back-ends ran, so this only guards the saved object.
+  ## Sets every estimate outside the analysis features to NA.  The tables are
+  ## reduced before the methods run, so this only guards the saved object.
   mask_to <- function(meta_sums, features) {
     lapply(meta_sums, function(s) {
       drop <- setdiff(rownames(s$est), features)
@@ -367,10 +421,9 @@
     list(est = est, stderr = se, n = sum(as.numeric(s$n)))
   }
 
-  ## The per-dataset summaries, before pooling.  Tables S1 and S2 report how many
-  ## taxa each individual study could estimate, which the pooled object cannot
-  ## answer.  Only meaningful where datasets are pooled - for colorectal the
-  ## strata ARE the contexts, so the pooled file already is the per-study object.
+  ## Saves the per-dataset summaries before pooling, where datasets are pooled;
+  ## for colorectal the strata are the contexts, so the context-level file
+  ## already holds one summary per stratum.
   save_perstudy <- function(sums) {
     if (!isTRUE(cfg$meta)) return(invisible(NULL))
     f <- file.path(cfg$data_dir,
@@ -380,6 +433,8 @@
     message("  saved: ", f, "  (", length(sums), " datasets, before pooling)")
   }
 
+  ## Saves `obj`, and the objects named in `extra`, to `out_file` under the
+  ## object name of this application and method.
   save_as <- function(obj, extra = character(0)) {
     assign(cfg$obj[[method]], obj)
     save(list = c(cfg$obj[[method]], extra), file = out_file)
@@ -389,22 +444,23 @@
 
 
 # =============================================================================
-#  3. The back-ends
+#  3. The methods
 # =============================================================================
 
 if (method == "PALM") {
 
-  ## PALM fits all datasets jointly: a null model on the reduced tables with the
-  ## depth of the full tables, then one summary per dataset with the shifts
+  ## PALM fits all datasets jointly: a null model on the per-dataset tables with
+  ## the depth of the full tables, then one summary per dataset with the shifts
   ## tuned over all datasets together.
   null_obj <- PALM::palm.null.model(
-    feature.counts   = otu_filter,
+    feature.counts   = lapply(setNames(names(otu_filter), names(otu_filter)), dataset_of),
     covariate.adjust = adj_arg,
     depth            = depth,
-    prev.filter      = cfg$prev_cut)
+    prev.filter      = 0)
 
-  ## palm.get.summary() silently drops the correction when one feature holds
-  ## more than 90% of a dataset's table; that must not go unnoticed.
+  ## palm.get.summary() switches the correction off for every dataset, with
+  ## only a warning, when a feature's mean proportion in some dataset is 90% or
+  ## more; stop instead.
   abd <- vapply(null_obj, function(x) isTRUE(x$abd), logical(1))
   if (any(abd)) stop("PALM would switch the correction off (dominant feature in: ",
                      paste(names(abd)[abd], collapse = ", "), ")")
@@ -417,11 +473,11 @@ if (method == "PALM") {
 
   if (app == "GMrepo") {
 
-    ## the file layout: `palm_rows`, NA outside the analysis species
+    ## rows `palm_rows`, NA outside the analysis species
     ctx_sums <- lapply(ctx_sums, on_rows, rows = palm_rows)
-    ## The analysis species every later step reads: those with an estimate in
-    ## more than `min_ctx` diseases.  With the species decided first this is
-    ## the set PALM was given.
+    ## `dense_feature_ID`, saved with the summaries for Make_TableS1.R and
+    ## Check_cluster_covariates.R: the species with an estimate in more than
+    ## `min_ctx` diseases, which are the analysis species PALM was given.
     est_in <- rowSums(sapply(ctx_sums, function(s) !is.na(s$est[feature_ID, "disease"])))
     dense_feature_ID <- feature_ID[est_in > cfg$min_ctx]
     message("  species with an estimate in more than ", cfg$min_ctx, " diseases: ",
@@ -445,11 +501,13 @@ if (method == "PALM") {
 
 } else if (method == "Melody") {
 
-  ## Melody has its own null model and needs no meta step - it pools internally.
+  ## Melody has its own null model and no meta step here: the file keeps one
+  ## summary per dataset, and melody.meta.summary() (6_comparison_models.R)
+  ## pools them.
   null_obj <- miMeta::melody.null.model(
-    feature.counts   = otu_filter,
+    feature.counts   = lapply(setNames(names(otu_filter), names(otu_filter)), dataset_of),
     covariate.adjust = adj_arg,
-    prev.filter      = cfg$prev_cut)
+    prev.filter      = 0)
 
   sums <- miMeta::melody.get.summary(null.obj = null_obj, covariate.interest = ci,
                                      cluster = clust_arg)
@@ -465,13 +523,16 @@ if (method == "PALM") {
     Y <- dataset_of(d)
     s <- empty_sums(nrow(Y))   # Y is samples x features
     m <- design_of(d)
+    fixed <- terms_of(m)
+    subj  <- subject_of(d, rownames(Y))
+    if (!is.null(subj)) m$subject <- subj
     fit <- try(ancombc.fun(
       feature.table = t(Y),
       meta          = m,
-      formula       = terms_of(m),
+      formula       = fixed,
       adjust.method = "fdr",
       group         = NULL,
-      subject       = NULL,
+      subject       = if (is.null(subj)) NULL else "subject",
       method        = "ancombc2"), silent = TRUE)
     if (!inherits(fit, "try-error")) {
       ok <- fit$res$passed_ss_disease
@@ -479,7 +540,7 @@ if (method == "PALM") {
       s$stderr[fit$res$taxon[ok], 1] <- fit$res$se_disease[ok]
     }
     sums[[d]] <- s
-    message("    ", d, " (", which(names(otu_filter) == d), "/", length(otu_filter), ")")
+    report(d, fit)
   }
   save_perstudy(sums)
   save_as(mask_to(meta_by_context(sums), feature_ID))
@@ -493,18 +554,29 @@ if (method == "PALM") {
     Y <- dataset_of(d)
     s <- empty_sums(nrow(Y))   # Y is samples x features
     m <- design_of(d)
+    form <- paste("~", terms_of(m))
+    subj <- subject_of(d, rownames(Y))
+    if (!is.null(subj)) {
+      m$subject <- subj
+      form <- paste(form, "+ (1 | subject)")
+    }
     fit <- try(maaslin3::maaslin3(
       input_data     = Y,
       input_metadata = m,
       output         = file.path(maaslin_out, d),
-      formula        = paste("~", terms_of(m)),
+      formula        = form,
       normalization  = "TSS",
       transform      = "LOG",
+      min_abundance  = 0,
+      min_prevalence = 0,
+      zero_threshold = 0,
+      min_variance   = 0,
       augment        = TRUE,
       standardize    = FALSE,
       max_significance = 0.1,
       median_comparison_abundance  = TRUE,
       median_comparison_prevalence = FALSE,
+      subtract_median = TRUE,
       max_pngs    = 100,
       save_models = FALSE), silent = TRUE)
     if (!inherits(fit, "try-error")) {
@@ -515,7 +587,7 @@ if (method == "PALM") {
       s$stderr[r$feature, 1] <- r$stderr
     }
     sums[[d]] <- s
-    message("    ", d, " (", which(names(otu_filter) == d), "/", length(otu_filter), ")")
+    report(d, fit)
   }
   save_perstudy(sums)
   save_as(mask_to(meta_by_context(sums), feature_ID))
@@ -528,15 +600,23 @@ if (method == "PALM") {
     Y <- t(dataset_of(d))
     Y <- Y[, colSums(Y) > 0, drop = FALSE]
     s <- empty_sums(ncol(Y))
-    ## the design must follow the samples kept above, or linda() stops on the
-    ## mismatch and the dataset silently contributes no estimate
+    ## The design must have the samples kept above; otherwise linda() stops
+    ## and the dataset gets no estimate.
     m <- design_of(d)[colnames(Y), , drop = FALSE]
+    form <- paste("~", terms_of(m))
+    subj <- subject_of(d, colnames(Y))
+    if (!is.null(subj)) {
+      m$subject <- subj
+      form <- paste(form, "+ (1 | subject)")
+    }
     fit <- try(MicrobiomeStat::linda(
       feature.dat      = Y,
       meta.dat         = m,
-      formula          = paste("~", terms_of(m)),
+      formula          = form,
       feature.dat.type = "count",
       prev.filter      = 0,
+      mean.abund.filter = 0,
+      max.abund.filter = 0,
       adaptive         = TRUE,
       alpha            = 0.05), silent = TRUE)
     if (!inherits(fit, "try-error")) {
@@ -545,7 +625,7 @@ if (method == "PALM") {
       s$stderr[rownames(o), 1] <- o$lfcSE
     }
     sums[[d]] <- s
-    message("    ", d, " (", which(names(otu_filter) == d), "/", length(otu_filter), ")")
+    report(d, fit)
   }
   save_perstudy(sums)
   save_as(mask_to(meta_by_context(sums), feature_ID))

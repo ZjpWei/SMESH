@@ -1,79 +1,101 @@
 # =============================================================================
 #   5_gmrepo_sensitivity.R  --  pan-disease sensitivity analyses
 # =============================================================================
-#  Two checks on the pan-disease (GMrepo) result, both re-running the whole
+#  Two checks on the pan-disease (GMrepo) result, each running the whole
 #  pipeline with one thing changed and everything else held fixed:
 #
 #    taxonomy   counts aggregated to GENUS instead of species.  Tests whether
 #               the clustering survives a coarser taxonomic resolution.
 #    filtering  species level, but with a different feature filter: a species
-#               must pass in more than X = 4 of the 12 diseases (the main
-#               analysis asks for more than 8).  Tests whether the result
-#               depends on the feature-inclusion cutoff.
+#               must pass in more than X of the 12 diseases (the main analysis
+#               asks for more than 8; X = 3 unless given).  Tests whether the
+#               result depends on the feature-inclusion cutoff.
 #
 #  Both feed panel D of Supplementary Figure S3 (Rscript/FigureS3.R), which
 #  reports the ARI between each sensitivity clustering and the main one.
 #
-#  The two checks are structurally identical apart from their inputs, their
-#  feature rule and their output names, so those differences live in the
-#  ANALYSES table below and nothing else varies.
+#  The two checks differ only in their inputs and output names (the ANALYSES
+#  table below) and in their feature rule (section 1).
 #
-#  Pipeline, the rule of the main analysis (Analysis/3_summary_statistics.R):
+#  Pipeline, with the rule of the main analysis (Analysis/3_summary_statistics.R):
 #    1. FILTER FIRST: the analysis features are decided from prevalence alone
 #         filtering  species with prevalence > 10% in at least one project of a
-#                    disease, for more than X = 4 diseases
+#                    disease, for more than X diseases
 #         taxonomy   the genera of the main analysis species (prevalence > 10%
 #                    in more than 8 diseases), through the NCBI lineage lookup,
 #                    so the two resolutions stay comparable
 #       every count table is reduced to them, and a sample with no read in any
-#       of them is removed
+#       of them, or in those its project can estimate, is removed
 #    2. per project-disease summary statistics (beta-hat, SE) of the four
-#       back-ends on the reduced tables; PALM is given the sequencing depth of
-#       the full table and its shifts are tuned jointly over all projects
+#       back-ends.  Every back-end is given, for each project-disease, the
+#       analysis features with prevalence above 10% there, with its own feature
+#       filters switched off; PALM is given the sequencing depth of the full
+#       table and its shifts are tuned jointly over all projects
 #    3. PALM meta-analysis within each disease -> context-level summaries
 #    4. structure-learning meta-analysis at a FIXED G = 2
 #
-#  Methods: SMESH-PALM, SMESH-ANCOMBC2, SMESH-MaAsLin3, SMESH-LinDA (all four
+#  Methods: SMESH-PALM, SMESH-ANCOMBC2, SMESH-LinDA, SMESH-MaAsLin3 (all four
 #  are SMESH run on different summary statistics), plus SKM+FE and SHC+FE,
 #  which cluster the same context-level summaries with sparse k-means / sparse
 #  hierarchical clustering and then fit a fixed-effect model per cluster.
+#  Repeated samples and absolute-abundance scaling are handled as in
+#  3_summary_statistics.R: participant grouping for PALM, a participant random
+#  intercept for ANCOM-BC2, LinDA and MaAsLin3, and MaAsLin3 coefficients minus
+#  their median.
 #
 #  Usage, from the project root:
-#      Rscript Analysis/5_gmrepo_sensitivity.R <analysis> [stats]
+#      Rscript Analysis/5_gmrepo_sensitivity.R <analysis> [X] [stats | fit <input>]
 #      Rscript Analysis/5_gmrepo_sensitivity.R taxonomy
 #      Rscript Analysis/5_gmrepo_sensitivity.R filtering
+#      Rscript Analysis/5_gmrepo_sensitivity.R filtering 4
 #      Rscript Analysis/5_gmrepo_sensitivity.R taxonomy stats
+#      Rscript Analysis/5_gmrepo_sensitivity.R taxonomy fit SMESH
+#      Rscript Analysis/5_gmrepo_sensitivity.R filtering stats
+#      Rscript Analysis/5_gmrepo_sensitivity.R filtering fit SMESH
+#
+#  Panel D of Figure S3 uses the first two: the taxonomy check, and the
+#  filtering check at X = 3 (352 species).
+#
+#  X, for the filtering check only, is the number of diseases a species must
+#  pass in more than (0 to 11, not the main analysis's 8; default 3).  The
+#  numbers of species kept are 584, 437, 389, 352, 326, 296, 278, 260, (235),
+#  203, 188 and 150 for X = 0, ..., 11.  Every output name of the filtering
+#  check carries X.
 #
 #  With `stats` the run stops once the summary statistics are written (the first
-#  checkpoint), which is all the cluster jobs that fit the models need.
+#  checkpoint), which is all the cluster jobs that fit the models need.  With
+#  `fit <input>` (SMESH, ANCOMBC2, LinDA or MaAsLin3) it makes only that SMESH
+#  fit from the checkpoint, writes it to GMrepo_analysis/GMrepo_sens and stops.
 #
 #  The run is checkpointed twice, after the summary statistics (about 10 min at
 #  genus level, 55 min at species level) and after the four SMESH fits.  Both
 #  checkpoints are resumed automatically when present; delete them to force a
 #  stage to recompute.
 #
-#  The four SMESH fits use 100 random starts each.  They were run as cluster
-#  jobs, one per input, each writing
-#      GMrepo_analysis/GMrepo_sens/<analysis>_<method>.Rdata
-#  When those four files are present they are read and checked; otherwise the
-#  fits are made here.
+#  The four SMESH fits use 100 random starts each, as in the main pan-disease
+#  analysis (Analysis/4_real_data_analysis.R).  They are run as cluster jobs
+#  with `fit <input>`, one per input, each writing
+#      GMrepo_analysis/GMrepo_sens/<run>_<input>.Rdata
+#  with <run> = taxonomy or filtering_X<X>.
+#  Without the fits checkpoint, those four files are read and checked when all
+#  are present; otherwise the fits are made here.
+#
+#  Every SMESH fit, and the fixed-effect fits of SKM + FE and SHC + FE, use the
+#  information criterion SUPPORT_IC, the one of Analysis/4_real_data_analysis.R.
+#  A fit read from a cluster job or from the fits checkpoint that was made with
+#  another criterion stops the run; the summary-statistics checkpoint does not
+#  depend on it.
 # =============================================================================
 
   rm(list = ls())
 
   library(dplyr)
-  library(tibble)
   library(sparcl)
-  library(Matrix)
-  ## utility/PALM_tune.R calls abess() and glmtlp() unqualified, so both have to
-  ## be attached here.  SMESH itself is miMeta::smesh.summary().
-  library(abess)
-  library(glmtlp)
 
   set.seed(2026)
 
   ## ---- per-analysis settings --------------------------------------------------
-  ## These are the only differences between the two checks.
+  ## Inputs and output names of the two checks.
   ANALYSES <- list(
     taxonomy = list(
       unit        = "genera",
@@ -82,12 +104,11 @@
                       covariate.adjust   = "covariate.adjust_genus.rds",
                       cluster            = "cluster_genus.rds"),
       out_all     = "res_genus_G2.Rdata",
-      ## second, two-object file that Species_genus_consistency.R still reads
+      ## second file, with summary_stat_meta_filter and SMESH_model only
       out_comp    = "res_genus.Rdata",
       ckpt_stats  = "res_genus_summary_stats.Rdata",
       ckpt_fits   = "res_genus_smesh_fits.Rdata",
       maaslin_out = "MaAsLin3_genus",
-      doc_prefix  = "smesh_genus_",
       X           = NULL),
     filtering = list(
       unit        = "species",
@@ -95,13 +116,13 @@
                       covariate.interest = "covariate.interest.rds",
                       covariate.adjust   = "covariate.adjust.rds",
                       cluster            = "cluster.rds"),
-      out_all     = "res_species_X4_G2.Rdata",
+      ## "%d" is replaced by X
+      out_all     = "res_species_X%d_G2.Rdata",
       out_comp    = NULL,
-      ckpt_stats  = "res_species_X4_summary_stats.Rdata",
-      ckpt_fits   = "res_species_X4_smesh_fits.Rdata",
-      maaslin_out = "MaAsLin3_X4",
-      doc_prefix  = "smesh_X4_",
-      X           = 4)   # keep species that pass in MORE than X diseases
+      ckpt_stats  = "res_species_X%d_summary_stats.Rdata",
+      ckpt_fits   = "res_species_X%d_smesh_fits.Rdata",
+      maaslin_out = "MaAsLin3_X%d",
+      X           = 3)   # keep species that pass in MORE than X diseases
   )
 
   ## ---- inputs -----------------------------------------------------------------
@@ -109,8 +130,7 @@
   if (length(args) < 1)
     stop("need <analysis>, one of: ", paste(names(ANALYSES), collapse = ", "), "\n",
          "  Rscript Analysis/5_gmrepo_sensitivity.R taxonomy")
-  analysis   <- args[1]
-  stats_only <- length(args) >= 2 && identical(args[2], "stats")
+  analysis <- args[1]
   if (!analysis %in% names(ANALYSES))
     stop("unknown analysis '", analysis, "'; choose ",
          paste(names(ANALYSES), collapse = ", "))
@@ -118,7 +138,26 @@
   if (!dir.exists("utility") || !dir.exists("GMrepo_analysis"))
     stop("run this from the project root, e.g. Rscript Analysis/5_gmrepo_sensitivity.R taxonomy")
 
-  cfg <- ANALYSES[[analysis]]
+  cfg  <- ANALYSES[[analysis]]
+  mode <- args[-1]          # [X], then `stats`, `fit <input>` or nothing
+
+  ## The filtering check takes X as its first optional argument and puts it in
+  ## every output name.
+  if (analysis == "filtering") {
+    if (length(mode) && grepl("^[0-9]+$", mode[1])) {
+      cfg$X <- as.integer(mode[1])
+      mode  <- mode[-1]
+    }
+    if (cfg$X > 11 || cfg$X == 8)
+      stop("X must be 0 to 11 and not 8, the main analysis")
+    for (k in c("out_all", "ckpt_stats", "ckpt_fits", "maaslin_out"))
+      cfg[[k]] <- sprintf(cfg[[k]], cfg$X)
+  }
+  run_name   <- if (analysis == "filtering") paste0("filtering_X", cfg$X) else analysis
+
+  ## Random starts of each SMESH fit, as in the main pan-disease analysis.
+  nstart <- 100
+  stats_only <- length(mode) >= 1 && identical(mode[1], "stats")
 
   base_dir <- "./GMrepo_analysis/Sensitivity"  # sensitivity results and checkpoints
   proc_dir <- "./GMrepo_analysis/Data"  # processed objects from 0_preprocessing.R
@@ -127,8 +166,8 @@
   out_comp <- if (is.null(cfg$out_comp)) NULL else file.path(base_dir, cfg$out_comp)
 
   G           <- 2      # fixed for every method
+  SUPPORT_IC  <- "EBIC" # information criterion of every fit, as in 4_real_data_analysis.R
   prev_cut    <- 0.1    # within-dataset prevalence filter
-  nstart      <- 100    # random starts of each SMESH fit
   MAIN_X      <- 8      # the main analysis: species that pass in MORE than 8 diseases
   X           <- cfg$X  # NULL for the taxonomy check, which uses a lookup instead
   fit_dir     <- "./GMrepo_analysis/GMrepo_sens"   # the four fits, when run as cluster jobs
@@ -140,8 +179,39 @@
   ckpt_stats <- file.path(base_dir, cfg$ckpt_stats)
   ckpt_fits  <- file.path(base_dir, cfg$ckpt_fits)
 
+  ## The summary statistics each SMESH fit takes, and the object the fit is saved
+  ## under (the MaAsLin3 fit is saved as MaAsLin2_model, the name the figure
+  ## scripts read).
+  INPUT_OBJECT <- c(SMESH    = "summary_stat_meta_filter",
+                    ANCOMBC2 = "summary_stat_meta_filter_ancombc2",
+                    MaAsLin3 = "summary_stat_meta_filter_MaAsLin3",
+                    LinDA    = "summary_stat_meta_filter_Linda")
+  MODEL_OBJECT <- c(SMESH = "SMESH_model", ANCOMBC2 = "ANCOMBC2_model",
+                    MaAsLin3 = "MaAsLin2_model", LinDA = "LinDA_model")
+
+  ## `fit <input>`: one SMESH fit from the summary-statistics checkpoint.
+  if (length(mode) >= 1 && identical(mode[1], "fit")) {
+    m <- if (length(mode) >= 2) mode[2] else ""
+    if (!m %in% names(MODEL_OBJECT))
+      stop("need `fit <input>` with <input> one of ", paste(names(MODEL_OBJECT), collapse = ", "))
+    if (!file.exists(ckpt_stats))
+      stop("no summary statistics at ", ckpt_stats, "; run with `stats` first")
+    load(ckpt_stats)
+    source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
+    message(analysis, " sensitivity | SMESH fit of ", m, " | G = ", G, " | random starts = ", nstart,
+            " | ", SUPPORT_IC)
+    assign(MODEL_OBJECT[[m]],
+           smesh_fit(summary.stats = get(INPUT_OBJECT[[m]]), G = G, nstart = nstart,
+                     support.ic = SUPPORT_IC, verbose = TRUE))
+    dir.create(fit_dir, showWarnings = FALSE, recursive = TRUE)
+    out <- file.path(fit_dir, paste0(run_name, "_", m, ".Rdata"))
+    save(list = MODEL_OBJECT[[m]], file = out)
+    message("written: ", out)
+    quit(save = "no")
+  }
+
   message(analysis, " sensitivity | unit = ", cfg$unit, " | G = ", G,
-          " | random starts = ", nstart,
+          " | random starts = ", nstart, " | ", SUPPORT_IC,
           if (!is.null(X)) paste0(" | X = ", X) else "")
 
   rel.abd            <- readRDS(file.path(proc_dir, cfg$inputs[["rel.abd"]]))
@@ -167,18 +237,31 @@
 #  Helpers
 # =============================================================================
 
-  ## Counts and metadata for one project-disease, after the prevalence filter.
+  ## Counts, model terms and participants for one project-disease: the analysis
+  ## features with prevalence above 10% in it, the table every back-end is
+  ## given.  `subject` is NULL where the samples are independent.
   dataset_of <- function(d) {
     Y    <- rel.abd[[d]]
-    keep <- colMeans(Y != 0) >= prev_cut & apply(Y, 2, var) > 0
+    keep <- colMeans(Y != 0) > prev_cut & apply(Y, 2, var) > 0
     Y    <- Y[, keep, drop = FALSE]
 
     meta <- data.frame(disease = as.integer(covariate.interest[[d]][, 1]),
                        row.names = rownames(covariate.interest[[d]]))
     adj <- as.data.frame(covariate.adjust[[d]])
     if (ncol(adj) > 0) meta <- cbind(meta, adj[rownames(meta), , drop = FALSE])
+    stopifnot(!"subject" %in% names(meta))
 
-    list(Y = Y, meta = meta[rownames(Y), , drop = FALSE])
+    list(Y = Y, meta = meta[rownames(Y), , drop = FALSE],
+         subject = if (is.null(cluster[[d]])) NULL else factor(cluster[[d]][rownames(Y)]))
+  }
+
+  ## Fixed terms of a dataset's model; with participants, the participant joins
+  ## the metadata and `random` is the term of its random intercept.
+  model_of <- function(dat) {
+    fixed <- paste(colnames(dat$meta), collapse = " + ")
+    if (!is.null(dat$subject)) dat$meta$subject <- dat$subject
+    list(meta = dat$meta, fixed = fixed,
+         random = if (is.null(dat$subject)) NULL else "(1 | subject)")
   }
 
   ## An empty (est, stderr) pair on the full feature universe, so every dataset
@@ -205,8 +288,8 @@
     out
   }
 
-  ## Blank out features outside the dense set, so every method is fitted on the
-  ## same features.
+  ## Blank out features outside the analysis features, so every method is fitted
+  ## on the same features.
   mask_to <- function(meta_sums, features) {
     lapply(meta_sums, function(s) {
       drop <- setdiff(rownames(s$est), features)
@@ -239,7 +322,7 @@
 
   if (analysis == "filtering") {
 
-    ## the one thing this check changes: X = 4 in place of 8
+    ## the one thing this check changes: X in place of 8
     pool <- pool_by_prevalence(rel.abd, X)
     message("analysis species: ", length(pool), "  (prevalence > 10% in more than ", X, " diseases)")
 
@@ -271,11 +354,19 @@
     full  <- rowSums(Y)                                   # depth over ALL features
     Y     <- Y[, intersect(colnames(Y), pool), drop = FALSE]
     ## A sample with no read in any analysis feature has no relative abundance to
-    ## analyse, so it leaves, for every method.
+    ## analyse, so it leaves, for every method; so does a sample with no read in
+    ## the analysis features this project can estimate (see dataset_of()).
     empty <- rowSums(Y) == 0
     if (any(empty))
       message("  ", d, ": ", sum(empty), " sample(s) with no reads in the analysis features removed (",
               paste(rownames(Y)[empty], collapse = ", "), ")")
+    Yk  <- Y[!empty, , drop = FALSE]
+    est <- colMeans(Yk != 0) > prev_cut & apply(Yk, 2, var) > 0
+    none <- !empty & rowSums(Y[, est, drop = FALSE]) == 0
+    if (any(none))
+      message("  ", d, ": ", sum(none), " sample(s) with no reads in the features this project can estimate removed (",
+              paste(rownames(Y)[none], collapse = ", "), ")")
+    empty <- empty | none
     keep <- rownames(Y)[!empty]
     rel.abd[[d]] <- Y[keep, , drop = FALSE]
     depth[[d]]   <- full[keep]
@@ -302,10 +393,12 @@ if (!file.exists(ckpt_stats)) {
   source("./utility/ancombc.R")
   summary_stat_ANCOMBC2 <- lapply(studies, function(d) {
     dat <- dataset_of(d)
+    mod <- model_of(dat)
     s   <- empty_sums(feature_universe, nrow(dat$Y))
-    fit <- try(ancombc.fun(feature.table = t(dat$Y), meta = dat$meta,
-                           formula = paste(colnames(dat$meta), collapse = " + "),
-                           adjust.method = "fdr", group = NULL, subject = NULL,
+    fit <- try(ancombc.fun(feature.table = t(dat$Y), meta = mod$meta,
+                           formula = mod$fixed,
+                           adjust.method = "fdr", group = NULL,
+                           subject = if (is.null(mod$random)) NULL else "subject",
                            method = "ancombc2"), silent = TRUE)
     if (!inherits(fit, "try-error")) {
       ok <- fit$res$passed_ss_disease
@@ -320,14 +413,18 @@ if (!file.exists(ckpt_stats)) {
   message("[2/4] MaAsLin3 summary statistics")
   summary_stat_MaAsLin3 <- lapply(studies, function(d) {
     dat <- dataset_of(d)
+    mod <- model_of(dat)
     s   <- empty_sums(feature_universe, nrow(dat$Y))
     fit <- try(maaslin3::maaslin3(
-      input_data = t(dat$Y), input_metadata = dat$meta,
+      input_data = t(dat$Y), input_metadata = mod$meta,
       output = file.path(maaslin_out, d),
-      formula = paste("~", paste(colnames(dat$meta), collapse = " + ")),
-      normalization = "TSS", transform = "LOG", augment = TRUE,
+      formula = paste(c(paste("~", mod$fixed), mod$random), collapse = " + "),
+      normalization = "TSS", transform = "LOG",
+      min_abundance = 0, min_prevalence = 0, zero_threshold = 0, min_variance = 0,
+      augment = TRUE,
       standardize = FALSE, max_significance = 0.1,
       median_comparison_abundance = TRUE, median_comparison_prevalence = FALSE,
+      subtract_median = TRUE,
       max_pngs = 0, save_models = FALSE,
       plot_summary_plot = FALSE, plot_associations = FALSE), silent = TRUE)
     if (!inherits(fit, "try-error")) {
@@ -349,12 +446,15 @@ if (!file.exists(ckpt_stats)) {
     ## dataset would then silently contribute no estimate; leave such samples out
     ## (as 3_summary_statistics.R does).
     ok  <- rowSums(dat$Y) > 0
-    dat <- list(Y = dat$Y[ok, , drop = FALSE], meta = dat$meta[ok, , drop = FALSE])
+    dat <- list(Y = dat$Y[ok, , drop = FALSE], meta = dat$meta[ok, , drop = FALSE],
+                subject = if (is.null(dat$subject)) NULL else droplevels(dat$subject[ok]))
+    mod <- model_of(dat)
     s   <- empty_sums(feature_universe, nrow(dat$Y))
     fit <- try(MicrobiomeStat::linda(
-      feature.dat = t(dat$Y), meta.dat = dat$meta,
-      formula = paste("~", paste(colnames(dat$meta), collapse = " + ")),
-      feature.dat.type = "count", prev.filter = 0,
+      feature.dat = t(dat$Y), meta.dat = mod$meta,
+      formula = paste(c(paste("~", mod$fixed), mod$random), collapse = " + "),
+      feature.dat.type = "count",
+      prev.filter = 0, mean.abund.filter = 0, max.abund.filter = 0,
       adaptive = TRUE, alpha = 0.05), silent = TRUE)
     if (!inherits(fit, "try-error")) {
       o <- fit$output$disease
@@ -366,14 +466,14 @@ if (!file.exists(ckpt_stats)) {
   names(summary_stat_LinDA) <- studies
 
   ## ---- PALM ------------------------------------------------------------------
-  ## Null model on the reduced tables with the depth of the full tables, then the
-  ## shifts tuned jointly over all projects.  Both checks tune on their own
+  ## Null model on the per-project tables with the depth of the full tables, then
+  ## the shifts tuned jointly over all projects.  Both checks tune on their own
   ## features: the shifts depend on the features PALM is given.
   message("[4/4] PALM summary statistics")
-  null_model <- PALM::palm.null.model(feature.counts = rel.abd,
+  null_model <- PALM::palm.null.model(feature.counts = setNames(lapply(studies, function(d) dataset_of(d)$Y), studies),
                                       covariate.adjust = covariate.adjust,
                                       depth = depth,
-                                      prev.filter = prev_cut)
+                                      prev.filter = 0)
 
   ## palm.get.summary() silently drops the correction when one feature holds
   ## more than 90% of a project's table; that must not go unnoticed.
@@ -402,9 +502,8 @@ if (!file.exists(ckpt_stats)) {
   summary_stat_meta_filter_MaAsLin3 <- mask_to(meta_MaAsLin3, feature_ID)
   summary_stat_meta_filter_Linda    <- mask_to(meta_LinDA,    feature_ID)
 
-  ## Checkpoint before the model fits.  Delete this file to force a rerun.
-  ## `X` is only meaningful for the filtering check, so it is only stored there -
-  ## this keeps each checkpoint identical to the one its original script wrote.
+  ## Checkpoint before the model fits; delete this file to recompute it.  `X` is
+  ## stored for the filtering check only.
   save(list = c("summary_stat_PALM", "summary_stat_ANCOMBC2", "summary_stat_MaAsLin3",
                 "summary_stat_LinDA", "summary_stat_meta_filter",
                 "summary_stat_meta_filter_ancombc2", "summary_stat_meta_filter_MaAsLin3",
@@ -433,21 +532,22 @@ if (stats_only) {
 
   source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
 
+  ## The information criterion a saved fit was made with.
+  fit_ic <- function(model) {
+    model$disease$support.ic
+  }
+
 if (!file.exists(ckpt_fits)) {
 
-  inputs <- list(SMESH = summary_stat_meta_filter,          ANCOMBC2 = summary_stat_meta_filter_ancombc2,
-                 MaAsLin3 = summary_stat_meta_filter_MaAsLin3, LinDA = summary_stat_meta_filter_Linda)
-  ## object each fit is saved under ("MaAsLin2_model" is a legacy name the
-  ## figure scripts read)
-  model_object <- c(SMESH = "SMESH_model", ANCOMBC2 = "ANCOMBC2_model",
-                    MaAsLin3 = "MaAsLin2_model", LinDA = "LinDA_model")
-  fit_files <- setNames(file.path(fit_dir, paste0(analysis, "_", names(model_object), ".Rdata")),
+  inputs       <- lapply(INPUT_OBJECT, get)
+  model_object <- MODEL_OBJECT
+  fit_files <- setNames(file.path(fit_dir, paste0(run_name, "_", names(model_object), ".Rdata")),
                         names(model_object))
 
   if (all(file.exists(fit_files))) {
 
     ## The fits made as cluster jobs.  Each must be the fit this analysis asks
-    ## for: made by the current solver, G = 2, `nstart` random starts, on the
+    ## for: made with SUPPORT_IC, G = 2 and `nstart` random starts, on the
     ## contexts of the summary statistics.
     for (m in names(model_object)) {
       e <- new.env(); load(fit_files[[m]], envir = e)
@@ -455,7 +555,8 @@ if (!file.exists(ckpt_fits)) {
       if (!identical(ls(e), obj)) stop(fit_files[[m]], " should hold exactly one object, ", obj)
       fit <- get(obj, envir = e)$disease
       d   <- fit$smesh$diagnostics
-      if (!identical(d$solver$version, "v6")) stop(fit_files[[m]], ": not fitted with the current solver (v6)")
+      if (fit_ic(get(obj, envir = e)) != SUPPORT_IC)
+        stop(fit_files[[m]], ": fitted with ", fit_ic(get(obj, envir = e)), ", expected ", SUPPORT_IC)
       if (ncol(fit$W) != G)                   stop(fit_files[[m]], ": G is ", ncol(fit$W), ", expected ", G)
       if (length(d$restart_gic) != nstart)    stop(fit_files[[m]], ": ", length(d$restart_gic),
                                                    " random starts, expected ", nstart)
@@ -471,7 +572,8 @@ if (!file.exists(ckpt_fits)) {
     for (m in names(model_object)) {
       message("SMESH fit: ", m)
       assign(model_object[[m]],
-             smesh_fit(summary.stats = inputs[[m]], G = G, nstart = nstart, verbose = TRUE))
+             smesh_fit(summary.stats = inputs[[m]], G = G, nstart = nstart,
+                       support.ic = SUPPORT_IC, verbose = TRUE))
     }
   }
 
@@ -480,6 +582,10 @@ if (!file.exists(ckpt_fits)) {
 } else {
   message("resuming from ", basename(ckpt_fits))
   load(ckpt_fits)
+  for (obj in MODEL_OBJECT)
+    if (fit_ic(get(obj)) != SUPPORT_IC)
+      stop(ckpt_fits, ": ", obj, " was fitted with ", fit_ic(get(obj)), ", expected ", SUPPORT_IC,
+           "; delete the checkpoint to refit")
 }
 
 
@@ -487,9 +593,8 @@ if (!file.exists(ckpt_fits)) {
 #  4. SKM + FE and SHC + FE
 # =============================================================================
 #  Both cluster the contexts on their z-score profiles with a sparse method,
-#  then fit a fixed-effect PALM model within each cluster.  K is fixed at G.
-
-  source("./utility/PALM_tune.R")
+#  then fit a fixed-effect meta-analysis within each cluster (fe_fit(), SMESH
+#  with one cluster).  K is fixed at G.
 
   contexts <- names(summary_stat_meta_filter)
   zmat <- vapply(contexts, function(d) {
@@ -515,14 +620,11 @@ if (!file.exists(ckpt_fits)) {
     study   = contexts, row.names = contexts
   )
 
-  ## Fixed-effect PALM within each cluster; one column of coefficients per
-  ## cluster.  palm_tune() returns coefficients over whatever feature set the
-  ## supplied summaries carry, so align by name rather than assuming a length.
+  ## Fixed-effect meta-analysis within each cluster; one column of coefficients
+  ## per cluster, 0 where the cluster does not select the feature.
   fe_signal <- function(tab) {
     cols <- lapply(sort(unique(tab$cluster)), function(g) {
-      cf <- palm_tune(summary.stats = summary_stat_meta_filter[tab$study[tab$cluster == g]])$disease$coef
-      if (is.null(names(cf))) names(cf) <- rownames(summary_stat_meta_filter[[1]]$est)
-      cf
+      fe_fit(summary_stat_meta_filter[tab$study[tab$cluster == g]], support.ic = SUPPORT_IC)
     })
     feats <- Reduce(union, lapply(cols, names))
     out <- vapply(cols, function(cf) {
@@ -545,20 +647,19 @@ if (!file.exists(ckpt_fits)) {
   save(list = c(
     ## per project-disease summary statistics
     "summary_stat_PALM", "summary_stat_ANCOMBC2", "summary_stat_MaAsLin3", "summary_stat_LinDA",
-    ## context-level summaries, masked to the dense feature set
+    ## context-level summaries, masked to the analysis features
     "summary_stat_meta_filter", "summary_stat_meta_filter_ancombc2",
     "summary_stat_meta_filter_MaAsLin3", "summary_stat_meta_filter_Linda",
     ## fitted models at G = 2
     "SMESH_model", "ANCOMBC2_model", "MaAsLin2_model", "LinDA_model",
     "SKM_tab", "SHC_tab", "SKM_detect", "SHC_detect",
     ## bookkeeping
-    "feature_ID", "disease_info", "G",
+    "feature_ID", "disease_info", "G", "SUPPORT_IC",
     if (analysis == "filtering") "X"),
     file = out_all
   )
 
-  ## The taxonomy check also refreshes the two-object file that the existing
-  ## Species_genus_consistency.R expects.
+  ## The taxonomy check also writes the second file, out_comp.
   if (!is.null(out_comp)) {
     save(summary_stat_meta_filter, SMESH_model, file = out_comp)
     message("saved: ", out_all, " and ", out_comp)

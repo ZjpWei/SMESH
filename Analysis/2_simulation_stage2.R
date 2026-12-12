@@ -2,57 +2,60 @@
 #   2_simulation_stage2.R  --  stage 2 simulations, all four input summaries
 # ============================================================================
 #  One replicate of the stage-2 simulation: build semi-synthetic studies from
-#  the colorectal template, derive context-level association summaries with the
-#  requested method, fit SMESH, and score cluster recovery and signature
-#  detection against the truth.
+#  the colorectal template, derive study-level association summaries with the
+#  requested method, fit SMESH with G chosen from G_GRID (1 to 5) by the
+#  smallest GIC, and score cluster recovery and signature detection of that fit
+#  against the truth.
 #
-#  This merges Simulation_PALM.r, Simulation_ANCOMBC2.r, Simulation_LinDA.r and
-#  Simulation_MaAsLin3.r.  Those four differed only in how the summary
-#  statistics are produced - the data simulation and the scoring were identical
-#  - so the shared parts are written once and the method-specific block is
-#  chosen by the sixth argument.  No method parameter has been changed.
-#
-#  The shared section runs before the branch, so a given (s, Ka.per, pos.pt, u,
-#  scenario) yields the SAME simulated data for every method, exactly as when
-#  the four scripts were run separately.
+#  The data are simulated before the method is chosen, so a given
+#  (s, Ka.per, pos.pt, scenario) yields the same data for every method and for
+#  stage 1 (Analysis/1_simulation_stage1.R).  The shared parts are in
+#  utility/simulation.R.
 #
 #  Usage, from the project root:
 #      Rscript Analysis/2_simulation_stage2.R <s> <Ka.per> <pos.pt> <u> <scenario> <method>
-#      Rscript Analysis/2_simulation_stage2.R 1 0.4 0.5 0 3 PALM
+#      Rscript Analysis/2_simulation_stage2.R 1 0.4 0.6 0 3 PALM
 #
-#    s         replicate number, 1..100
-#    Ka.per    signature percentage {0.1, 0.2, 0.4}
-#    pos.pt    signature effect direction {0.5, 0.75, 1}
-#    u         unevenness
+#    s         replicate number, 1..50
+#    Ka.per    proportion of the features that are true signatures
+#              {0.1, 0.2, 0.3, 0.4}
+#    pos.pt    probability that a signature has a positive effect, 0.6
+#    u         not used; part of the file name
 #    scenario  scenario id, 1..5
 #    method    PALM | ANCOMBC2 | LinDA | MaAsLin3
+#
+#  Each method is run as in Analysis/3_summary_statistics.R, on each study's
+#  evaluable features (evaluable_sets(): prevalence above PREV_FILTER and a
+#  count that varies) and with its own feature filters switched off:
+#    PALM      correct = "tune"
+#    ANCOMBC2  ancombc2(); lfc and se of the features that pass its
+#              pseudo-count sensitivity analysis
+#    LinDA     linda(), feature.dat.type = "count"; log2FoldChange and lfcSE
+#    MaAsLin3  maaslin3(), standardize = FALSE, subtract_median = TRUE; coef
+#              and stderr of the abundance model
+#
+#  Output: Simulation/Sim_CRC_stage2/<method>_res_Ka<Ka.per>_pos<pos.pt>_u<u>_scenario<scenario>_s<s>.Rdata
+#    result_mat  one row: the selected G, its GIC, G_hat, ARI and study-wise
+#                precision, recall and F1, overall and by sharing type, with
+#                the numbers of studies averaged (see score_fit())
+#    selected    the cluster-level effects and the assignment of the studies
+#                of the selected fit, so the scores can be recomputed without
+#                refitting, and the GIC of every candidate G (gic_path)
+#    truth       true clusters, true active cluster sets and the features
+#                each study can estimate
+#    failed      studies whose summary statistics could not be computed (they
+#                enter SMESH with no estimates)
 # ============================================================================
 
   rm(list = ls())
 
-  library("coin")
-  library("purrr")
-  library("MIDASim")
   library("PALM")
-  library("phyloseq")
-  library("glmnet")
-  library("glmtlp")
-  library("dplyr")
-  library("tidyr")
-  library("tibble")
-  library("ggplot2")
   library("mclust")
-  library("sClust")
-  library("sparcl")
-  library("tidyverse")
-  library("cluster")
-  library("ANCOMBC")
-  library("maaslin3")
 
   args <- commandArgs(trailingOnly = TRUE)
   if (length(args) < 6)
     stop("need <s> <Ka.per> <pos.pt> <u> <scenario> <method>, e.g.\n",
-         "  Rscript Analysis/2_simulation_stage2.R 1 0.4 0.5 0 3 PALM")
+         "  Rscript Analysis/2_simulation_stage2.R 1 0.4 0.6 0 3 PALM")
   print(args)
 
   s        <- as.numeric(args[1])
@@ -62,502 +65,168 @@
   scenario <- as.numeric(args[5])
   method   <- args[6]
 
-  if (!method %in% names(FILE_PREFIX <- c(PALM = "palm", ANCOMBC2 = "ancombc2",
-                                          LinDA = "linda", MaAsLin3 = "maaslin3")))
+  FILE_PREFIX <- c(PALM = "palm", ANCOMBC2 = "ancombc2", LinDA = "linda", MaAsLin3 = "maaslin3")
+  if (!method %in% names(FILE_PREFIX))
     stop("unknown method '", method, "'; choose PALM, ANCOMBC2, LinDA or MaAsLin3")
+  method_label <- paste0("SMESH-", method)
 
-  method_label <- c(PALM = "SMESH-PALM", ANCOMBC2 = "SMESH-ANCOMBC2",
-                    LinDA = "SMESH-LinDA", MaAsLin3 = "SMESH-MaAsLin3")[[method]]
-
-  ## ---- paths, relative to the repository root --------------------------------
+  ## ---- paths, relative to the project root -----------------------------------
   if (!dir.exists("utility"))
     stop("run this from the project root, e.g. Rscript Analysis/2_simulation_stage2.R ...")
 
   out_dir <- "./Simulation/Sim_CRC_stage2"
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-  ## MaAsLin3 writes its per-study working files here.
-  dir.create("./tmp_file", showWarnings = FALSE, recursive = TRUE)
-
   data.loc <- file.path(out_dir, paste0(FILE_PREFIX[[method]], "_res_Ka", Ka.per,
                                         "_pos", pos.pt, "_u", u,
                                         "_scenario", scenario, "_s", s, ".Rdata"))
 
-  ## Template: the 26 colorectal strata of the real-data analysis (260 species),
-  ## written by Analysis/0_preprocessing.R in the layout these scripts read.
-  template <- "./Simulation/Data/CRC_template_260.Rdata"
+  ## Template: the 26 colorectal strata of the real-data analysis, written by
+  ## Analysis/0_preprocessing.R.
+  template <- "./Simulation/Data/CRC_template.Rdata"
   if (!file.exists(template)) stop("no template at ", template, "; run Analysis/0_preprocessing.R first")
   load(template)
-  message("template: ", template, " | method: ", method)
 
-#================ Melody-test one data simulation ================#
-  
-  # Packages ----
-  
-  # Simulation settings ----
-  ## Sample sizes are NOT set by the simulation: each simulated study inherits
-  ## the sample size of the real stratum it is built from (n <- nrow(...) below),
-  ## along with that stratum's library-size distribution and taxon structure.
-  ## The two arms are floor(n/2) each, so the design is balanced even where the
-  ## real stratum is not.
-  
-  ## random seed
-  set.seed(s + 2026)
-  
-  ## effect size and variation
-  delta.gb <- c(2, 2.5)
-  delta.12 <- c(3, 4)
-  delta.1 = delta.2 = delta.3 <- c(5, 7)
-  
-  ## study proportion and homogeneity proportion
-  if(scenario == 2){
-    global.hom <- 1/2
-    G1.prop = G2.prop <- 1/4
-  }else if(scenario == 3){
-    global.hom <- 1/2
-    G12.prop = G1.prop = G2.prop = G3.prop <- 1/8
-  }else if(scenario == 4){
-    global.hom <- 1/4
-    G1.prop = G2.prop <- 3/8
-  }else if(scenario == 5){
-    global.hom <- 1/4
-    G12.prop = G1.prop = G2.prop = G3.prop <- 3/16
+  source("./utility/smesh_miMeta.R")   # checks the installed miMeta
+  source("./utility/simulation.R")     # simulate_data(), score_fit(), ...
+
+
+# ============================================================================
+#  Data
+# ============================================================================
+
+  sim <- simulate_data(s, Ka.per, pos.pt, scenario, otu_data_sp)
+  evaluable <- evaluable_sets(sim$rel.abd)
+  studies <- names(sim$rel.abd)
+
+  ## An empty (est, stderr) pair over every feature of the replicate.
+  features <- rownames(sim$active)
+  empty_sums <- function(n) {
+    m <- matrix(NA_real_, length(features), 1, dimnames = list(features, "disease"))
+    list(est = m, stderr = m, n = n)
   }
-  
-  ## Case/control sequence depth unevenness {0, 1}
-  mu <- 0
-  
-  ## Signature sparsity
-  abd.pt <- 0.5
-  
-  ## directory for saving results
-  
-  # Simulate data ----
-  
-  ## Consider disease level feature cutoff
-  feature_ID <- names(which(table(unlist(sapply(otu_data_sp, function(d){
-    colnames(d)[colMeans(d!=0) >= 0.1]
-  }))) >= 23))
-  taxa_num <- length(feature_ID)
-  
-  rd_study <- sort(sample(length(otu_data_sp), size = 18))
-  otu_data_filter <- sapply(otu_data_sp[rd_study], function(d){
-    tmp_d <- d[,intersect(colnames(d), feature_ID)]
-    tmp_d <- tmp_d[rowSums(tmp_d) > 0,]
-    tmp_d <- tmp_d[,colSums(tmp_d) > 0]
-    return(tmp_d)
-  })
-  
-  re.lst <- names(otu_data_filter)
-  L <- length(re.lst)
-  uni.features <- unique(unlist(lapply(otu_data_filter, function(d){colnames(d)})))
-  
-  ## Signal add
-  if(scenario == 1){
-    ##  ---- Signal for global shared
-    global.id <- sample(uni.features, length(uni.features) * Ka.per)
-    dir.global <- rbernoulli(n = length(global.id), p = pos.pt)
-    beta.global <- runif(length(global.id), min = delta.gb[1], max = delta.gb[2])
-    names(beta.global) <- global.id
-    
-    G.lst <- rep(1, L)
-    names(G.lst) <- re.lst
-    signal.lst     <- list(global.id)
-    signal.lst.hom <- global.id
-    signal.lst.het <- NULL
-  }else{
-    ## ---- Signal setting
-    hom.id <- sample(uni.features, length(uni.features) * Ka.per * global.hom)
-    G1.id  <- sample(setdiff(uni.features, hom.id), length(uni.features) * Ka.per * G1.prop)
-    G2.id  <- sample(setdiff(uni.features, c(hom.id, G1.id)), length(uni.features) * Ka.per * G2.prop)
-    
-    ## ---- Signal for global shared (hom)
-    dir.hom   <- rbernoulli(n = length(hom.id), p = pos.pt)
-    beta.hom  <- runif(length(hom.id), min = delta.gb[1], max = delta.gb[2])
-    names(beta.hom) <- hom.id
-    
-    ## ---- Signal for G = 1
-    dir.G1  <- rbernoulli(n = length(G1.id), p = pos.pt)
-    beta.G1 <- runif(length(G1.id), min = delta.1[1], max = delta.1[2])
-    names(beta.G1) <- G1.id
-    
-    ## ---- Signal for G = 2
-    dir.G2  <- rbernoulli(n = length(G2.id), p = pos.pt)
-    beta.G2 <- runif(length(G2.id), min = delta.2[1], max = delta.2[2])
-    names(beta.G2) <- G2.id
-    
-    if(scenario == 3 | scenario == 5){
-      ## ---- Signal setting for G = 3
-      G3.id  <- sample(setdiff(uni.features, c(hom.id, G1.id, G2.id)), length(uni.features) * Ka.per * G3.prop)
-      G12.id <- sample(setdiff(uni.features, c(hom.id, G1.id, G2.id, G3.id)), length(uni.features) * Ka.per * G12.prop)
-      
-      ## ---- Signal for G = 1&2
-      dir.G12  <- rbernoulli(n = length(G12.id), p = pos.pt)
-      beta.G12 <- runif(length(G12.id), min = delta.12[1], max = delta.12[2])
-      names(beta.G12) <- G12.id
-      
-      ## ---- Signal for G = 3
-      dir.G3  <- rbernoulli(n = length(G3.id), p = pos.pt)
-      beta.G3 <- runif(length(G3.id), min = delta.3[1], max = delta.3[2])
-      names(beta.G3) <- G3.id
-      
-      G.lst <- c(rep(1, round(L/2)), rep(2, round(L/4)), rep(3, L - round(L/2) - round(L/4)))
-      names(G.lst)   <- re.lst
-      signal.lst     <- list(c(hom.id, G12.id, G1.id), c(hom.id, G12.id, G2.id), c(hom.id, G3.id))
-      signal.lst.hom <- hom.id
-      signal.lst.het <- list(c(G12.id, G1.id), c(G12.id, G2.id), G3.id)
-    }else{
-      G.lst <- c(rep(1, round(L/2)), rep(2, L - round(L/2)))
-      names(G.lst)   <- re.lst
-      signal.lst     <- list(c(hom.id, G1.id), c(hom.id, G2.id))
-      signal.lst.hom <- hom.id
-      signal.lst.het <- list(G1.id, G2.id)
+
+  ## A study whose fit fails contributes no estimate; its name is kept in `failed`.
+  failed <- character(0)
+  attempt <- function(d, expr) {
+    out <- try(expr, silent = TRUE)
+    if (inherits(out, "try-error")) {
+      message(d, ": ", conditionMessage(attr(out, "condition")))
+      failed <<- c(failed, d)
+      return(NULL)
+    }
+    out
+  }
+
+  ## Counts (samples x features) and group of a study, on its evaluable features.
+  tables <- evaluable_tables(sim$rel.abd, evaluable)
+  ci     <- interest_of(sim$covariate.interest, tables)
+  dataset_of <- function(d) {
+    list(Y = tables[[d]],
+         meta = data.frame(disease = ci[[d]][, 1], row.names = rownames(tables[[d]])))
+  }
+
+
+# ============================================================================
+#  Study-level summary statistics
+# ============================================================================
+
+  if (method == "PALM") {
+
+    null.obj <- PALM::palm.null.model(feature.counts = tables, prev.filter = 0)
+    sums <- PALM::palm.get.summary(null.obj = null.obj,
+                                   covariate.interest = ci,
+                                   correct = "tune")
+
+  } else if (method == "ANCOMBC2") {
+
+    source("./utility/ancombc.R")
+    sums <- list()
+    for (d in studies) {
+      dat <- dataset_of(d)
+      sm <- empty_sums(nrow(dat$Y))
+      fit <- attempt(d, ancombc.fun(feature.table = t(dat$Y), meta = dat$meta,
+                                    formula = "disease", adjust.method = "fdr",
+                                    group = NULL, subject = NULL, method = "ancombc2"))
+      if (!is.null(fit)) {
+        ok <- fit$res$passed_ss_disease
+        sm$est[fit$res$taxon[ok], 1]    <- fit$res$lfc_disease[ok]
+        sm$stderr[fit$res$taxon[ok], 1] <- fit$res$se_disease[ok]
+      }
+      sums[[d]] <- sm
+    }
+
+  } else if (method == "LinDA") {
+
+    sums <- list()
+    for (d in studies) {
+      dat <- dataset_of(d)
+      Y <- t(dat$Y)
+      Y <- Y[, colSums(Y) > 0, drop = FALSE]
+      sm <- empty_sums(ncol(Y))
+      fit <- attempt(d, MicrobiomeStat::linda(feature.dat = Y,
+                                              meta.dat = dat$meta[colnames(Y), , drop = FALSE],
+                                              formula = "~ disease",
+                                              feature.dat.type = "count",
+                                              prev.filter = 0,
+                                              mean.abund.filter = 0,
+                                              max.abund.filter = 0,
+                                              adaptive = TRUE,
+                                              alpha = 0.05))
+      if (!is.null(fit)) {
+        o <- fit$output$disease
+        sm$est[rownames(o), 1]    <- o$log2FoldChange
+        sm$stderr[rownames(o), 1] <- o$lfcSE
+      }
+      sums[[d]] <- sm
+    }
+
+  } else {   ## MaAsLin3
+
+    maaslin_out <- file.path(tempdir(), "maaslin3")
+    dir.create(maaslin_out, showWarnings = FALSE, recursive = TRUE)
+    sums <- list()
+    for (d in studies) {
+      dat <- dataset_of(d)
+      sm <- empty_sums(nrow(dat$Y))
+      fit <- attempt(d, maaslin3::maaslin3(input_data = dat$Y,
+                                           input_metadata = dat$meta,
+                                           output = file.path(maaslin_out, d),
+                                           formula = "~ disease",
+                                           normalization = "TSS",
+                                           transform = "LOG",
+                                           min_abundance = 0,
+                                           min_prevalence = 0,
+                                           zero_threshold = 0,
+                                           min_variance = 0,
+                                           augment = TRUE,
+                                           standardize = FALSE,
+                                           max_significance = 0.1,
+                                           median_comparison_abundance = TRUE,
+                                           median_comparison_prevalence = FALSE,
+                                           subtract_median = TRUE,
+                                           max_pngs = 100,
+                                           save_models = FALSE))
+      if (!is.null(fit)) {
+        r <- fit$fit_data_abundance$results
+        r <- r[r$metadata == "disease" & !is.na(r$coef) & !is.na(r$stderr), ]
+        sm$est[r$feature, 1]    <- r$coef
+        sm$stderr[r$feature, 1] <- r$stderr
+      }
+      sums[[d]] <- sm
     }
   }
-  G <- max(G.lst)
-  
-  ## Original data
-  data.rel <- list()
-  for(d in re.lst){
-    n <- nrow(otu_data_filter[[d]])
-    
-    ## Add signal
-    beta.neg = beta.pos <- rep(1, length(uni.features))
-    names(beta.pos) = names(beta.neg) <- uni.features
-    if(scenario == 1){
-      beta.neg[names(beta.global[ dir.global])] <- beta.global[ dir.global]
-      beta.pos[names(beta.global[!dir.global])] <- beta.global[!dir.global]
-    }else if(scenario == 3 || scenario == 5){
-      if(G.lst[d] == 1){
-        beta.pos[names(c(beta.hom[ dir.hom], beta.G12[ dir.G12], beta.G1[ dir.G1]))] <- c(beta.hom[ dir.hom], beta.G12[ dir.G12], beta.G1[ dir.G1])
-        beta.neg[names(c(beta.hom[!dir.hom], beta.G12[!dir.G12], beta.G1[!dir.G1]))] <- c(beta.hom[!dir.hom], beta.G12[!dir.G12], beta.G1[!dir.G1])
-      }else if(G.lst[d] == 2){
-        beta.pos[names(c(beta.hom[ dir.hom], beta.G12[ dir.G12], beta.G2[ dir.G2]))] <- c(beta.hom[ dir.hom], beta.G12[ dir.G12], beta.G2[ dir.G2])
-        beta.neg[names(c(beta.hom[!dir.hom], beta.G12[!dir.G12], beta.G2[!dir.G2]))] <- c(beta.hom[!dir.hom], beta.G12[!dir.G12], beta.G2[!dir.G2])
-      }else{
-        beta.pos[names(c(beta.hom[ dir.hom], beta.G3[ dir.G3]))] <- c(beta.hom[ dir.hom], beta.G3[ dir.G3])
-        beta.neg[names(c(beta.hom[!dir.hom], beta.G3[!dir.G3]))] <- c(beta.hom[!dir.hom], beta.G3[!dir.G3])
-      }
-    }else{
-      if(G.lst[d] == 1){
-        beta.pos[names(c(beta.hom[ dir.hom], beta.G1[ dir.G1]))] <- c(beta.hom[ dir.hom], beta.G1[ dir.G1])
-        beta.neg[names(c(beta.hom[!dir.hom], beta.G1[!dir.G1]))] <- c(beta.hom[!dir.hom], beta.G1[!dir.G1])
-      }else{
-        beta.pos[names(c(beta.hom[ dir.hom], beta.G2[ dir.G2]))] <- c(beta.hom[ dir.hom], beta.G2[ dir.G2])
-        beta.neg[names(c(beta.hom[!dir.hom], beta.G2[!dir.G2]))] <- c(beta.hom[!dir.hom], beta.G2[!dir.G2])
-      }
-    }
-    
-    ## MIDSim setup
-    Y <- otu_data_filter[[d]]
-    count.ibd.setup = MIDASim.setup(Y, mode = 'nonparametric', n.break.ties = 100)
-    
-    ## control data
-    lib.size <- sample(rowSums(Y), size = floor(n/2), replace = TRUE)
-    mean.avg.prop <- colMeans(Y / rowSums(Y))
-    
-    ## add signal  version 2 (positive on control)
-    mean.avg.prop <- mean.avg.prop * beta.neg[names(mean.avg.prop)] 
-    mean.avg.prop <- mean.avg.prop / sum(mean.avg.prop)
-    
-    ## formula from GitHub
-    obs.sample.1.ct <- rowSums(Y > 0)
-    xvar <- log10(rowSums(Y))
-    scamfit.non0 = scam::scam( log10(obs.sample.1.ct) ~  s( xvar, bs = "mpi" ))
-    sample.1.ct = 10^(predict(scamfit.non0, newdata = data.frame(xvar = log10(lib.size) )) )
-    n.taxa = ncol(Y)
-    input.sample.prop = sample.1.ct / n.taxa
-    input.taxa.prop <- count.ibd.setup$taxa.1.prop * (sum(input.sample.prop) * ncol(Y) / floor(n/2)) / sum(count.ibd.setup$taxa.1.prop)
-    
-    ## Simulate data
-    count.ibd.modified <- MIDASim.modify(count.ibd.setup,
-                                         lib.size = lib.size,
-                                         mean.rel.abund = mean.avg.prop,
-                                         sample.1.prop = input.sample.prop,
-                                         taxa.1.prop = input.taxa.prop)
-    
-    simulated.data <- MIDASim(count.ibd.modified)
-    control.data <- simulated.data$sim_count
-    
-    ## case data
-    lib.size <- sample(rowSums(Y), size = floor(n/2), replace = TRUE) 
-    mean.avg.prop <- colMeans(Y/rowSums(Y))
-    
-    ## add signal  version 2 (positive on case)
-    mean.avg.prop <- mean.avg.prop * beta.pos[names(mean.avg.prop)] 
-    mean.avg.prop <- mean.avg.prop / sum(mean.avg.prop)
-    
-    ## formula from GitHub
-    obs.sample.1.ct <- rowSums(Y > 0)
-    xvar <- log10(rowSums(Y))
-    scamfit.non0 = scam::scam( log10(obs.sample.1.ct) ~  s( xvar, bs = "mpi" ))
-    sample.1.ct = 10^(predict(scamfit.non0, newdata = data.frame(xvar = log10(lib.size) )) )
-    n.taxa = ncol(Y)
-    input.sample.prop = sample.1.ct / n.taxa
-    input.taxa.prop <- count.ibd.setup$taxa.1.prop * (sum(input.sample.prop) * ncol(Y) / floor(n/2)) / sum(count.ibd.setup$taxa.1.prop)
-    
-    ## Simulate data
-    count.ibd.modified <- MIDASim.modify(count.ibd.setup,
-                                         lib.size = lib.size,
-                                         mean.rel.abund = mean.avg.prop,
-                                         sample.1.prop = input.sample.prop,
-                                         taxa.1.prop = input.taxa.prop)
-    
-    simulated.data <- MIDASim(count.ibd.modified)
-    case.data <- simulated.data$sim_count
-    
-    ## summarize data
-    data.tmp <- rbind(control.data, case.data)
-    rownames(data.tmp) <- paste0("CS_", d, "_", 1:(2*floor(n/2)))
-    data.rel[[d]] <- list(Y = data.tmp, X = rep(c(0,1), each = floor(n/2)))
-  }
 
-  # ============================================================================================== #
 
-  ## ---- method-specific: summary statistics, then the SMESH fit ---------------
-  switch(method,
-    "PALM" = {
-  ## output information
-  Precision = Recall = F1 = Precision_hom = Recall_hom = F1_hom = Precision_het = Recall_het = F1_het = ARI = G_hat <- NULL
-  rel.abd <- list()
-  covariate.interest <- list()
-  for(d in names(data.rel)){
-    rel.abd[[d]] <- data.rel[[d]]$Y
-    covariate.interest[[d]] <- matrix(data.rel[[d]]$X, ncol = 1,
-                                      dimnames = list(rownames(data.rel[[d]]$Y), "disease"))
-  }
-  
-  ## PALM summary statistics (median)
-  null.obj <- PALM::palm.null.model(feature.counts = rel.abd, prev.filter = 0)
-  
-  summary.stat.obj <- PALM::palm.get.summary(null.obj = null.obj,
-                                             covariate.interest = covariate.interest,
-                                             correct = "tune")
-  
-  ## SMESH model
-  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
-  
-  SMESH_fit <- smesh_fit(summary.stats = summary.stat.obj, nstart = 5, verbose = TRUE)
-  
-  ## ---- summarize the results
-    },
-    "ANCOMBC2" = {
-  ## output information
-  Precision = Recall = F1 = Precision_hom = Recall_hom = F1_hom = Precision_het = Recall_het = F1_het = ARI = G_hat <- NULL
-  rel.abd <- list()
-  covariate.interest <- list()
-  outcome = feature.table = studys <- NULL
-  for(d in names(data.rel)){
-    rel.abd[[d]] <- data.rel[[d]]$Y
-    tmp.count <- matrix(0, nrow = nrow(data.rel[[d]]$Y), ncol = length(uni.features),
-                        dimnames = list(rownames(data.rel[[d]]$Y), uni.features))
-    tmp.count[,colnames(data.rel[[d]]$Y)] <- data.rel[[d]]$Y
-    feature.table <- rbind(feature.table, tmp.count)
-    outcome <- c(outcome, data.rel[[d]]$X)
-    studys <- c(studys, rep(d, length(data.rel[[d]]$X)))
-    covariate.interest[[d]] <- matrix(data.rel[[d]]$X, ncol = 1, dimnames = list(rownames(data.rel[[d]]$Y), "disease"))
-  }
-  names(outcome) <- rownames(feature.table)
-  feature.table = data.frame(t(feature.table))
-  meta.data = data.frame(labels = factor(outcome), study = factor(studys))
-  rownames(meta.data) <- colnames(feature.table)
-  feature.ID <- rownames(feature.table)
+# ============================================================================
+#  SMESH with G chosen by the smallest GIC, scored
+# ============================================================================
 
-  ## ANCOM-BC2
-  source("./utility/ancombc.R")
-  
-  ancombc.sums <- list()
-  for(d in names(rel.abd)){
-    AA.est <- matrix(NA, nrow = length(feature.ID), ncol = 1, dimnames = list(feature.ID, "disease"))
-    AA.std <- matrix(NA, nrow = length(feature.ID), ncol = 1, dimnames = list(feature.ID, "disease"))
-    
-    data.tmp <- feature.table[,meta.data$study == d]
-    data.tmp <- data.tmp[rowMeans(data.tmp!=0)>=0.1,]
-    data.tmp <- data.tmp[apply(data.tmp, 1, var) > 0, ]
-    ANCOMBC2.model <- ancombc.fun(feature.table = data.tmp,
-                                  meta = meta.data %>% dplyr::filter(study == d),
-                                  formula = "labels",
-                                  adjust.method = "fdr",
-                                  group = NULL,
-                                  subject = NULL,
-                                  method = "ancombc2")
-    
-    AA.est[ANCOMBC2.model$res$taxon[ANCOMBC2.model$res$passed_ss_labels1],1] <-
-      ANCOMBC2.model$res$lfc_labels1[ANCOMBC2.model$res$passed_ss_labels1]
-    AA.std[ANCOMBC2.model$res$taxon[ANCOMBC2.model$res$passed_ss_labels1],1] <-
-      ANCOMBC2.model$res$se_labels1[ANCOMBC2.model$res$passed_ss_labels1]
-    
-    ancombc.sums[[d]] <- list(est = AA.est, stderr = AA.std, n = ncol(data.tmp))
-  }
-  
-  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
-  
-  SMESH_fit <- smesh_fit(summary.stats = ancombc.sums, nstart = 5, verbose = FALSE)
+  fit <- smesh_score(sums, sim, evaluable, method_label, G = G_GRID)
 
-  ## ---- summarize the results
-    },
-    "LinDA" = {
-  ## output information
-  Precision = Recall = F1 = Precision_hom = Recall_hom = F1_hom = Precision_het = Recall_het = F1_het = ARI = G_hat <- NULL
-  rel.abd <- list()
-  covariate.interest <- list()
-  outcome = feature.table = studys <- NULL
-  for(d in names(data.rel)){
-    rel.abd[[d]] <- data.rel[[d]]$Y
-    tmp.count <- matrix(0, nrow = nrow(data.rel[[d]]$Y), ncol = length(uni.features),
-                        dimnames = list(rownames(data.rel[[d]]$Y), uni.features))
-    tmp.count[,colnames(data.rel[[d]]$Y)] <- data.rel[[d]]$Y
-    feature.table <- rbind(feature.table, tmp.count)
-    outcome <- c(outcome, data.rel[[d]]$X)
-    studys <- c(studys, rep(d, length(data.rel[[d]]$X)))
-    covariate.interest[[d]] <- matrix(data.rel[[d]]$X, ncol = 1, dimnames = list(rownames(data.rel[[d]]$Y), "disease"))
-  }
-  names(outcome) <- rownames(feature.table)
-  feature.table = data.frame(t(feature.table))
-  meta.data = data.frame(labels = factor(outcome), study = factor(studys))
-  rownames(meta.data) <- colnames(feature.table)
-  feature.ID <- rownames(feature.table)
+  result_mat <- fit$result
+  rownames(result_mat) <- NULL
+  selected <- fit$fit
+  truth <- list(cluster = sim$cluster, active = sim$active, evaluable = evaluable)
 
-  ## LinDA
-  Linda.sums <- list()
-  for(d in names(rel.abd)){
-    AA.est <- matrix(NA, nrow = length(feature.ID), ncol = 1, dimnames = list(feature.ID, "disease"))
-    AA.std <- matrix(NA, nrow = length(feature.ID), ncol = 1, dimnames = list(feature.ID, "disease"))
-    data.tmp <- feature.table[,meta.data$study == d]
-    data.tmp <- data.tmp[rowMeans(data.tmp!=0)>=0.1,]
-    data.tmp <- data.tmp[apply(data.tmp, 1, var) > 0, ]
-    
-    Linda.model <- MicrobiomeStat::linda(feature.dat = data.tmp,
-                                         meta.dat = meta.data %>% dplyr::filter(study == d),
-                                         formula = '~ labels',
-                                         feature.dat.type = "count",
-                                         prev.filter = 0,
-                                         adaptive = TRUE,
-                                         alpha = 0.05)
-    
-    AA.est[rownames(Linda.model$output$labels1),1] <- Linda.model$output$labels1$log2FoldChange
-    AA.std[rownames(Linda.model$output$labels1),1] <- Linda.model$output$labels1$lfcSE
-    Linda.sums[[d]] <- list(est = AA.est, stderr = AA.std, n = ncol(data.tmp))
-  }
-  
-  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
-  
-  SMESH_fit <- smesh_fit(summary.stats = Linda.sums, nstart = 5, verbose = FALSE)
-  
-  ## ---- summarize the results
-    },
-    "MaAsLin3" = {
-  ## output information
-  Precision = Recall = F1 = Precision_hom = Recall_hom = F1_hom = Precision_het = Recall_het = F1_het = ARI = G_hat <- NULL
-  rel.abd <- list()
-  covariate.interest <- list()
-  outcome = feature.table = studys <- NULL
-  for(d in names(data.rel)){
-    rel.abd[[d]] <- data.rel[[d]]$Y
-    tmp.count <- matrix(0, nrow = nrow(data.rel[[d]]$Y), ncol = length(uni.features),
-                        dimnames = list(rownames(data.rel[[d]]$Y), uni.features))
-    tmp.count[,colnames(data.rel[[d]]$Y)] <- data.rel[[d]]$Y
-    feature.table <- rbind(feature.table, tmp.count)
-    outcome <- c(outcome, data.rel[[d]]$X)
-    studys <- c(studys, rep(d, length(data.rel[[d]]$X)))
-    covariate.interest[[d]] <- matrix(data.rel[[d]]$X, ncol = 1, dimnames = list(rownames(data.rel[[d]]$Y), "disease"))
-  }
-  names(outcome) <- rownames(feature.table)
-  feature.table = data.frame(t(feature.table))
-  meta.data = data.frame(labels = factor(outcome), study = factor(studys))
-  rownames(meta.data) <- colnames(feature.table)
-  feature.ID <- rownames(feature.table)
-
-  ## MaAslin3
-  MaAsLin3.sums <- list()
-  for(d in names(rel.abd)){
-    AA.est <- matrix(NA, nrow = length(feature.ID), ncol = 1, dimnames = list(feature.ID, "disease"))
-    AA.std <- matrix(NA, nrow = length(feature.ID), ncol = 1, dimnames = list(feature.ID, "disease"))
-    
-    data.tmp <- feature.table[,meta.data$study == d]
-    meta.tmp <- meta.data[meta.data$study == d, , drop = FALSE]
-    
-    Maaslin3_res <- maaslin3(input_data = data.tmp,
-                             input_metadata = data.frame(meta.tmp),
-                             output = paste0('./tmp_file/',d), #paste0('./log/',d), #
-                             formula = '~ labels',
-                             normalization = 'TSS',
-                             transform = 'LOG',
-                             augment = TRUE,
-                             standardize = FALSE,
-                             max_significance = 0.1,
-                             median_comparison_abundance = TRUE,
-                             median_comparison_prevalence = FALSE,
-                             max_pngs = 100,
-                             save_models = FALSE)
-    
-    tmp_model <- Maaslin3_res$fit_data_abundance$results
-    tmp_model <- tmp_model %>% dplyr::filter(!is.na(coef), !is.na(stderr))
-    
-    AA.est[tmp_model$feature,1] <- tmp_model$coef
-    AA.std[tmp_model$feature,1] <- tmp_model$stderr
-    MaAsLin3.sums[[d]] <- list(est = AA.est, stderr = AA.std, n = ncol(data.tmp))
-  }
-  
-  source("./utility/smesh_miMeta.R")   # miMeta::smesh.summary(), in the saved layout
-  
-  SMESH_fit <- smesh_fit(summary.stats = MaAsLin3.sums, nstart = 5, verbose = FALSE)
-  
-  ## ---- summarize the results
-    },
-    stop("unreachable")
-  )
-
-  est_clust <- apply(round(SMESH_fit$disease$W), 1, function(d){which(d == 1)})
-  ARI <- c(ARI, adjustedRandIndex(est_clust, G.lst))
-  G_hat <- c(G_hat, sum(colSums(round(SMESH_fit$disease$W)) > 0))
-  pre = rec <- NULL
-  for(d in names(data.rel)){
-    g <- G.lst[d]
-    g2 <- which.max(SMESH_fit$disease$W[d,])
-    truth.signal <- signal.lst[[G.lst[d]]]
-    selected.signal <- rownames(SMESH_fit$disease$mu)[SMESH_fit$disease$mu[,g2]!=0]
-    pre <- c(pre, length(intersect(truth.signal, selected.signal))/length(selected.signal))
-    rec <- c(rec, length(intersect(truth.signal, selected.signal))/length(truth.signal))
-  }
-  f1 <- 2 / (1/pre + 1/rec)
-  Precision <- c(Precision, mean(pre, na.rm = TRUE))
-  Recall <- c(Recall, mean(rec))
-  F1 <- c(F1, mean(f1))
-  
-  ## ---- homogeneous part
-  detect_hom <- names(which(apply(SMESH_fit$disease$mu, 1, function(d){all(d !=0)})))
-  selected.signal <- signal.lst.hom
-  detected.signal <- detect_hom
-  pre <- length(intersect(detected.signal, selected.signal)) / length(detected.signal)
-  rec <- length(intersect(detected.signal, selected.signal)) / length(selected.signal)
-  f1 <- 2 / (1/pre + 1/rec)
-  Precision_hom <- c(Precision_hom, pre)
-  Recall_hom <- c(Recall_hom, rec)
-  F1_hom <- c(F1_hom, f1)
-  
-  ## ---- heterogeneous part
-  pre = rec <- NULL
-  for(d in names(data.rel)){
-    g <- G.lst[d]
-    g2 <- which.max(SMESH_fit$disease$W[d,])
-    selected.signal <- signal.lst.het[[g]]
-    detected.signal <- setdiff(rownames(SMESH_fit$disease$mu)[SMESH_fit$disease$mu[,g2]!=0], detect_hom)
-    pre <- c(pre, length(intersect(detected.signal, selected.signal)) / length(detected.signal))
-    rec <- c(rec, length(intersect(detected.signal, selected.signal)) / length(selected.signal))
-  }
-  f1 <- 2 / (1/pre + 1/rec)
-  Precision_het <- c(Precision_het, mean(pre))
-  Recall_het <- c(Recall_het, mean(rec))
-  F1_het <- c(F1_het, mean(f1))
-
-  ## ---- output
-  result_mat <- data.frame(
-    Precision = Precision, Recall = Recall, F1 = F1,
-    Precision_hom = Precision_hom, Recall_hom = Recall_hom, F1_hom = F1_hom,
-    Precision_het = Precision_het, Recall_het = Recall_het, F1_het = F1_het,
-    G_hat = G_hat, ARI = ARI,
-    method = method_label
-  )
-
-  save(result_mat, file = data.loc)
-
+  save(result_mat, selected, truth, failed, file = data.loc)
+  message("written: ", data.loc)

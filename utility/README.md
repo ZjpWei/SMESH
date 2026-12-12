@@ -2,8 +2,7 @@
 
 | File | Contents |
 |---|---|
-| `smesh_miMeta.R` | fits SMESH with `miMeta::smesh.summary()` (miMeta 2.1.0 with solver v6, or later) and saves each fit in the layout the figure and table scripts read |
-| `SMESH.R` | earlier stand-alone SMESH implementation; no longer used by any script |
-| `PALM_tune.R` | tuning wrapper for the PALM per-study summaries |
+| `smesh_miMeta.R` | `smesh_fit()`: fits SMESH with `miMeta::smesh.summary()` and returns each fit in the layout the figure and table scripts read; `fe_fit()`: the fixed-effect meta-analysis of the comparison methods, SMESH with one cluster. Both use EBIC by default. The file stops if the installed miMeta lacks the `smesh.summary()` these scripts are written for. |
+| `simulation.R` | shared parts of the two simulation scripts: data generation, evaluable features, scoring |
 | `ancombc.R` | ANCOM-BC2 wrapper used to produce comparison summary statistics |
-| `heatmap_util.R` | utility functions for the figures |
+| `heatmap_util.R` | helpers of the figure and table scripts: signature groups, heat maps, cluster matching, leave-one-context-out retention and consensus |

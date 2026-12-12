@@ -1,6 +1,6 @@
 # SMESH — figure and table scripts
 
-Figures and supplementary tables in *Structure-learning meta-analysis resolves cross-context heterogeneity in microbiome associations* is produced by a script in this folder.
+Each figure and supplementary table of *Structure-learning meta-analysis resolves cross-context heterogeneity in microbiome associations* is produced by a script in this folder. Run them from the project root after the pipeline in [`../Analysis/`](../Analysis).
 
 ---
 
@@ -36,3 +36,9 @@ with the all-data fit of the same method on the contexts both contain.
 | `Make_TableS2.R` | Study list, pan-tumor | `Figure/TableS2_pan_tumor.{tex,csv}` |
 | `Make_TableS3.R` | Study list, colorectal neoplasia, by study and stage | `Figure/TableS3_colorectal.{tex,csv}` |
 | `Make_TableS4_S6.R` | SMESH-PALM cluster-level effect estimates, one tab per application | `Figure/TableS4_S6_SMESH_effects.xlsx` |
+
+## Checks
+
+| Script | Purpose | Output |
+|---|---|---|
+| `Check_cluster_covariates.R` | Association of the SMESH-PALM cluster membership with study covariates in each application, by permutation tests with Benjamini-Hochberg adjustment | `Figure/cluster_covariates.xlsx` |

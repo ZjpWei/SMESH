@@ -9,13 +9,18 @@
 #  Panel D  cluster assignments across methods
 #  Panel E  signature counts and Jaccard overlap across methods
 #
+#  Inputs   GMrepo_analysis/Data/Summary_stat_SMESH.Rdata
+#           GMrepo_analysis/GMrepo_loso/Model2_<method>_s<s>.Rdata
+#           GMrepo_analysis/Model/{SHC_FE_G2,SKMean_FE_G2,Melody_model}.Rdata
+#  Outputs  GMrepo_analysis/Figure/Figure{A1,A2,B,C,D,E}.png
+#
 #  Display order is decided once, in Panel A, and reused by every later panel:
 #    * clusters run most parsimonious first - the cluster selecting the fewest
 #      features from `beta` is drawn at the top;
 #    * studies inside a cluster are ordered by average-linkage hierarchical
-#      clustering of their summary statistics.
-#  Cluster colours are keyed by display position, so the panels stay consistent
-#  with each other no matter how the ordering comes out.
+#      clustering of their estimates for the features selected in any cluster.
+#  Cluster colours are keyed by display position, so every panel draws a cluster
+#  in the same colour.
 # =============================================================================
 
   rm(list = ls())
@@ -24,7 +29,6 @@
   library(tidyr)
   library(tibble)
   library(ggplot2)
-  library(scales)
   library(patchwork)
 
   source("./utility/heatmap_util.R")
@@ -37,33 +41,28 @@
 
   fit_tag   <- "Model2"   # the G = 2 fit reported in the paper
 
-  ## `Model2_SMESH_s100.Rdata` and friends.
+  ## <tag>_<method>_s<s>.Rdata: s = 100 is the fit on all contexts, s = 1..12
+  ## the fit without context s.
   loso_file <- function(method, s, tag = fit_tag) {
     file.path(loso_dir, paste0(tag, "_", method, "_s", s, ".Rdata"))
   }
 
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
 
-  ## Shorter, clinic-facing disease labels.
+  ## Short display labels for the disease names.
   rename_map <- c(
     "Arthritis, Rheumatoid"             = "Rheumatoid arthritis",
-    "Behcet Syndrome"                   = "Behcet disease",
     "Colitis, Ulcerative"               = "Ulcerative colitis",
     "Crohn Disease"                     = "Crohn disease",
     "Diabetes Mellitus, Type 1"         = "Type 1 diabetes",
     "Diabetes Mellitus, Type 2"         = "Type 2 diabetes",
-    "Diabetes, Gestational"             = "Gestational diabetes",
     "Fatigue Syndrome, Chronic"         = "Chronic fatigue syndrome",
     "Fibromyalgia"                      = "Fibromyalgia",
-    "Inflammatory Bowel Diseases"       = "IBD",
     "Irritable Bowel Syndrome"          = "Irritable bowel syndrome",
     "Kidney Failure, Chronic"           = "Chronic kidney failure",
-    "Liver Cirrhosis"                   = "Liver cirrhosis",
     "Non-alcoholic Fatty Liver Disease" = "Nonalcoholic fatty liver disease",
     "Obesity"                           = "Obesity",
-    "Psoriasis"                         = "Psoriasis",
-    "Scleroderma, Systemic"             = "Systemic sclerosis",
-    "Spondylitis, Ankylosing"           = "Ankylosing spondylitis"
+    "Psoriasis"                         = "Psoriasis"
   )
 
   rename_disease <- function(x, map = rename_map) dplyr::recode(x, !!!map)
@@ -81,20 +80,21 @@
   feature.ID <- rownames(SMESH_model$disease$mu)
   n_studies  <- length(summary_stat_meta_filter)
 
-  ## Per-study estimates, standard errors and FDR q-values, aligned on
-  ## feature.ID.  The saved summary statistics cover a wider feature set than
-  ## the model, so this also restricts them to the modelled features.
+  ## Per-study estimates, standard errors, p-values and FDR q-values, aligned on
+  ## feature.ID.  The saved summary statistics cover more features than the
+  ## model, so this also restricts them to the modelled features.
   stats <- summary_stat_matrices(summary_stat_meta_filter, feature.ID)
 
-  ## A cluster whose member studies never observed a taxon cannot speak to it, so
-  ## drop those effects rather than let them read as a selected zero.
+  ## A cluster whose member studies never observed a taxon has no data on it, so
+  ## its effect for that taxon is set to zero.
   beta <- mask_unobserved_clusters(SMESH_model$disease$mu, W, stats$est)
 
   ## ---- display order ---------------------------------------------------------
   ## Clusters: fewest selected features first.
   cluster_order <- order_clusters_by_selection(beta)
 
-  ## Studies: hierarchical clustering of summary statistics, within each cluster.
+  ## Studies: within each cluster, hierarchical clustering of their estimates for
+  ## the features selected in any cluster.
   study_order <- order_studies_within_clusters(
     effect_mat    = stats$est[names(which(apply(beta, 1, function(d){sum(d!=0)!=0}))),],
     W             = W,
@@ -110,9 +110,9 @@
   colnames(W_mat) <- paste0("C", seq_len(G))
 
   ## ---- switch to display labels ---------------------------------------------
-  ## Everything above keys on the raw disease names; the panels below key on the
-  ## short labels.  Panels B and D stay on raw names (they join against the model
-  ## objects) and draw no study labels anyway.
+  ## Everything above keys on the raw disease names; panels A and C key on the
+  ## short labels.  Panels B and D keep the raw names (they join against the
+  ## model objects) and draw no study labels.
   study_order_lab <- rename_disease(study_order)
   colnames(stats$est)    <- rename_disease(colnames(stats$est))
   colnames(stats$stderr) <- rename_disease(colnames(stats$stderr))
@@ -161,7 +161,8 @@
 #  Panel B - leave-one-context-out consensus
 # =============================================================================
 
-  ## Cluster assignment from each leave-one-context-out refit.
+  ## Cluster assignment from each leave-one-context-out fit; a missing fit is
+  ## skipped.
   cluster_list <- lapply(seq_len(n_studies), function(s) {
     f <- loso_file("SMESH", s)
     if (!file.exists(f)) return(NULL)
@@ -225,25 +226,29 @@
 #  Panel C - forest plots for representative signatures
 # =============================================================================
 
-  ## Taxa to highlight.  Their signature type ("All-cluster shared (-)",
-  ## "C2-specific (+)", ...) is derived from `beta` by signature_label() rather
-  ## than hard-coded, so the subtitles stay correct if the fit or the cluster
-  ## order changes.
+  ## Taxa to highlight.  Their signature type ("All-cluster shared",
+  ## "C2-specific", ...) is derived from `beta` by signature_label() rather than
+  ## hard-coded, so the subtitles follow the fit and the cluster order.
   ##
-  ## To pick a taxon of a given type, read it off `species_lst`, whose names are
-  ## the display positions sharing the signature:
+  ## Taxa of a given type are listed in `species_lst`, whose names are the
+  ## display positions sharing the signature:
   ##   species_lst[["1|2"]]  all-cluster shared
   ##   species_lst[["2"]]    specific to C2
   panel_c_taxa <- c(
-    "Phascolarctobacterium succinatutens [626940]",   # first of species_lst[["1|2"]]
-    "Blautia hansenii [1322]",
-    "Mediterraneibacter gnavus [33038]",
-    "Eggerthella lenta [84112]",
-    "Escherichia coli [562]"
+    "Segatella copri [165179]",                       # species_lst[["1|2"]], negative
+    "[Clostridium] symbiosum [1512]",                 # species_lst[["1|2"]], positive
+    "Coprococcus eutactus [33043]",                   # species_lst[["2"]]
+    "Mediterraneibacter gnavus [33038]",              # species_lst[["2"]]
+    "Eggerthella lenta [84112]"                      # species_lst[["2"]]
   )
+  missing_taxa <- setdiff(panel_c_taxa, rownames(stats$est))
+  if (length(missing_taxa) > 0)
+    stop("Panel C taxa not among the modelled features: ",
+         paste(missing_taxa, collapse = ", "))
 
-  ## Feature IDs carry an NCBI taxon id; drop it for the italic subtitle.
-  pretty_taxon <- function(x) sub(" \\[[0-9]+\\]$", "", x)
+  ## Feature IDs carry an NCBI taxon id; drop it, and the square brackets of a
+  ## genus name such as [Clostridium], for the italic subtitle.
+  pretty_taxon <- function(x) gsub("[][]", "", sub(" \\[[0-9]+\\]$", "", x))
 
   ## Display position of each study's cluster, on the short disease labels.
   study_cluster <- setNames(match(apply(W, 1, which.max), cluster_order),
@@ -289,8 +294,8 @@
       )
   })
 
-  ## The outer margin keeps a species name that is wider than its panel (the
-  ## first one here) from being cut off at the edge of the figure.
+  ## The outer margin keeps a species name that is wider than its panel from
+  ## being cut off at the edge of the figure.
   g_C <- (wrap_plots(g_C_lst, nrow = 1) &
     theme(plot.margin = margin(5.5, 5.5, 5.5, 5.5))) +
     plot_annotation(theme = theme(plot.margin = margin(0, 10, 0, 10, unit = "mm")))
@@ -310,12 +315,12 @@
   load(loso_file("SKM", 100));  skm_tab   <- tab
   load(loso_file("ANCOMBC2", 100))                 # ANCOMBC2_model
   load(loso_file("LinDA", 100))                    # LinDA_model
-  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (legacy name)
+  load(loso_file("MaAsLin3", 100))                 # MaAsLin2_model (MaAsLin3 fit)
 
   g_D <- plot.cluster(
     x            = rev(cluster_order),   # plot.cluster relabels G..1 along this
-    ## Every method here lands on G clusters; raise n_extra if one ever splits
-    ## further, otherwise plot.cluster() stops with "Not enough colors".
+    ## Every method has G clusters.  A method with more clusters needs n_extra
+    ## extra colours, otherwise plot.cluster() stops with "Not enough colors".
     cluster_cols = cluster_palette_reversed(G, n_extra = 0),
     study_order  = rev(study_order),
     ref   = list("SMESH-PALM" = apply(SMESH_model$disease$W, 1, which.max)),
@@ -387,5 +392,5 @@
   ggsave(
     filename = file.path(fig_dir, "FigureE.png"),
     plot = g_E,
-    width = 380, height = 90, units = "mm", dpi = 300
+    width = 380, height = 100, units = "mm", dpi = 300
   )

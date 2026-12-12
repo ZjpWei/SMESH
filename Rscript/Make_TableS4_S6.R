@@ -6,35 +6,38 @@
 #  Writes ONE workbook with exactly three tabs:
 #
 #    "Supplementary table 4"   pan-disease  (GMrepo, 12 diseases,     G = 2)
-#    "Supplementary table 5"   pan-tumor    (HGMT,   15 tumour types, G = 4)
+#    "Supplementary table 5"   pan-tumor    (HGMT,   11 tumour types, G = 4)
 #    "Supplementary table 6"   colorectal   (26 study-stage strata,   G = 2)
+#
+#  File: ./Figure/TableS4_S6_SMESH_effects.xlsx
 #
 #  Each tab has the same three column groups:
 #
 #    Feature ID    the modelled taxon, in the order it is drawn along the
 #                  x axis of panel A of the corresponding main figure
 #                  (Figure 4, 5 and 6)
-#    Shared type   which clusters select the feature: all of them, a proper
-#                  subset, or exactly one
+#    Shared type   which clusters select the feature, with the labels of the
+#                  paper: all-cluster shared (all of them), subset-shared (a
+#                  proper subset) or cluster-specific (exactly one)
 #    C1 ... CG     the cluster-level effect estimate, one column per cluster
 #
 #  CONVENTIONS
-#   * The reported fit is the one used in the main figures: the G selected by
-#     the generalized information criterion on the full data (G = 2, 4 and 2).
+#   * The reported fit is the all-data fit of the main figures, at the G set in
+#     APPS (2, 4 and 2): the G that EBIC selects on all data.
 #   * Clusters are numbered in DISPLAY order (C1, C2, ...), the order used in
 #     the figures, not by the raw mixture-component index.
 #   * Row order reproduces panel A exactly.  Features are grouped by which
-#     clusters select them - all-cluster shared first, then the partially
-#     shared subsets, then the cluster-specific ones - and ordered inside a
+#     clusters select them - all-cluster shared first, then the subset-shared
+#     ones, then the cluster-specific ones - and ordered inside a
 #     group by the sum of their cluster effects.  This is
-#     `build_signature_groups()`, the same call the figure scripts make, so the
-#     n-th row of a tab is the n-th column of the heat map.
+#     `build_signature_groups()`, as in the figure scripts, so the n-th row of
+#     a tab is the n-th column of the heat map.
 #   * Only selected signatures are listed: a feature with no non-zero cluster
 #     effect belongs to no signature group and is drawn in no panel.
 #   * A cluster in which no context could estimate a feature is reported as the
 #     literal string NA, not as a blank and not as 0, so "no data in this
-#     cluster" stays distinguishable from "tested, effect zero".  These are the
-#     cells the figures leave white.
+#     cluster" stays distinguishable from "tested, effect zero".  Panel A of
+#     Figure 5 draws these cells in grey.
 #   * SMESH returns point estimates for the cluster-level effects; the fitted
 #     object carries no standard errors, so none are reported.
 # =============================================================================
@@ -68,7 +71,7 @@
     pos <- strsplit(pattern, "|", fixed = TRUE)[[1]]
     switch(block,
            "All-cluster shared",
-           sprintf("Partially shared (%s)", paste0("C", pos, collapse = "|")),
+           sprintf("Subset-shared (%s)", paste0("C", pos, collapse = "|")),
            sprintf("Cluster-specific (C%s)", pos))
   }
 
@@ -83,7 +86,7 @@
     st <- summary_stat_matrices(ss, rownames(mu))
     G  <- ncol(W)
 
-    ## Same two calls the figure scripts make, in the same order.
+    ## Display order and signature groups, computed as in the figure scripts.
     beta          <- mask_unobserved_clusters(mu, W, st$est)
     ## Which (feature, cluster) pairs no member context could estimate.
     estimable     <- estimable_clusters(W, st$est)

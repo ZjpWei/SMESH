@@ -2,14 +2,15 @@
 #   Check_cluster_covariates.R
 #   Are the learned SMESH clusters explained by context-level demographic,
 #   study-design or technical characteristics?
+#
+#  Run from the project root: Rscript Rscript/Check_cluster_covariates.R
 # =============================================================================
-#  This is a supporting check, NOT a supplementary table.  It backs the claim
-#  made three times in the main text that the learned clusters are not a
-#  restatement of context-level characteristics:
-#     p.9  L197-199  pan-disease   (12 contexts, 2 clusters)
-#     p.11 L261-263  pan-tumor     (11 contexts, 4 clusters)
-#     p.13 L308-310  colorectal    (26 contexts, 2 clusters)
-#  Nothing it writes is shipped with the paper.
+#  A supporting check, not a supplementary table.  It backs the statement in
+#  the main text that the learned clusters are not a restatement of
+#  context-level characteristics, in each application:
+#     pan-disease   (12 contexts, 2 clusters)
+#     pan-tumor     (11 contexts, 4 clusters)
+#     colorectal    (26 contexts, 2 clusters)
 #
 #  DESIGN
 #    unit      : the CONTEXT, not the sample
@@ -17,20 +18,23 @@
 #    statistic : numeric     -> Kruskal-Wallis
 #                categorical -> Pearson chi-square
 #    null      : permutation of the cluster labels, which preserves the cluster
-#                sizes.  With two clusters the number of distinct labellings is
-#                small enough to ENUMERATE EXHAUSTIVELY (exact p-value); with
-#                more clusters it is not, so a Monte Carlo permutation p-value
-#                is used instead and the number of draws is reported.
+#                sizes.  With two clusters and at most MAX_EXACT distinct
+#                labellings, every labelling is enumerated (exact p-value);
+#                otherwise N_PERM random permutations give a Monte Carlo
+#                p-value.  The number of labellings or draws is reported.
 #    multiple  : Benjamini-Hochberg within each application
 #
 #  Sample-level fields are aggregated to the context on DISTINCT samples first,
-#  so a control shared between two contrasts is not counted twice.  Only the
-#  samples the analysis uses are counted (the processed files keep two
-#  pan-disease and two pan-tumor samples that the analysis drops).
+#  so a control shared between two contrasts is not counted twice.  Pan-disease
+#  samples with no read in any analysis species, and pan-tumor samples absent
+#  from HGMT_analysis.Rdata, are left out.
+#
+#  Prints the context tables and test results, and writes
+#  ./Figure/cluster_covariates.xlsx.
 # =============================================================================
 
   rm(list = ls())
-  suppressMessages({ library(dplyr); library(tidyr) })
+  suppressMessages({ library(dplyr) })
   source("./utility/heatmap_util.R")
 
   lo <- function(f, nm) { e <- new.env(); load(f, envir = e); get(nm, envir = e) }
@@ -47,7 +51,8 @@
 
 
 # -----------------------------------------------------------------------------
-#  cluster labels in DISPLAY order, for one application
+#  cluster labels in DISPLAY order, for one application, and the number of
+#  features each context can estimate
 # -----------------------------------------------------------------------------
 
   display_clusters <- function(loso_dir, data_dir, ss_name, G) {
@@ -90,8 +95,8 @@
                  stringsAsFactors = FALSE)
     })) %>% distinct(context, id, .keep_all = TRUE)
 
-    ## The samples the analysis uses: 3_summary_statistics.R drops a sample with
-    ## no read in any of the analysis species (two cases).
+    ## Analysis/3_summary_statistics.R removes a sample with no read in any of
+    ## the analysis species (two samples).
     rel   <- readRDS("GMrepo_analysis/Data/rel.abd.rds")
     feats <- lo("GMrepo_analysis/Data/Summary_stat_SMESH.Rdata", "dense_feature_ID")
     used  <- unlist(lapply(rel, function(Y)
@@ -122,9 +127,9 @@
                  stringsAsFactors = FALSE)
     })) %>% distinct(context, id, .keep_all = TRUE)
 
-    ## The samples the analysis uses (HGMT_analysis.Rdata); HGMT_16S.Rdata keeps
-    ## two breast-cancer samples that the analysis drops.  Library size is still
-    ## taken from the full table above.
+    ## Keep the samples of HGMT_analysis.Rdata, which lacks two breast-cancer
+    ## samples of HGMT_16S.Rdata.  Library size is taken over all genera, from
+    ## the full table above.
     a    <- new.env(); load("HGMT_analysis/Data/HGMT_analysis.Rdata", envir = a)
     used <- unlist(lapply(names(a$otu_filter), function(k)
       paste(sub("^PRJ[A-Z0-9-]+(?:_(?:16S|WGS|PE|SE))?_", "", k, perl = TRUE),
@@ -188,7 +193,7 @@
       mutate(n_feature = unname(b$cl$n_feature[context]),
              cluster   = unname(b$cl$cluster[context])) %>%
       arrange(cluster, context)
-    ctx[!is.nan(ctx$pct_female) | TRUE, ]
+    ctx
   }
 
 
@@ -221,7 +226,7 @@
     M  <- model.matrix(~ grp - 1)          # n x G cluster indicators (fixed)
     ns <- colSums(M)
 
-    ## how the null is generated: matrix of permutation index columns
+    ## The null permutations, one column of indices each.
     if (G == 2 && choose(n, min(ns)) <= MAX_EXACT) {
       combos <- combn(n, ns[1])
       idx <- apply(combos, 2, function(k) c(k, setdiff(seq_len(n), k)))
@@ -255,8 +260,8 @@
             "pct_female", "median_age", "sex_reported", "age_reported",
             "median_depth", "n_countries", "n_platforms", "top_country", "n_feature")
 
-  ## Human-readable labels and the group each variable belongs to, used for the
-  ## published table.
+  ## Human-readable labels and the group each variable belongs to, used in the
+  ## workbook.
   VAR_INFO <- tibble::tribble(
     ~variable,       ~group,         ~label,
     "n_studies",     "Study design", "Number of contributing studies",
@@ -281,15 +286,6 @@
 
   for (b in list(build_gmrepo(), build_hgmt(), build_crc())) {
     ctx <- summarise_contexts(b)
-
-    ## A context that is in the data file but not in the fitted model (the
-    ## colorectal-polyp datasets kept in HGMT_16S.Rdata) has no cluster and
-    ## takes no part in the check.
-    if (anyNA(ctx$cluster)) {
-      message(b$app, ": in the data but not in the fitted model, left out: ",
-              paste(ctx$context[is.na(ctx$cluster)], collapse = ", "))
-      ctx <- ctx[!is.na(ctx$cluster), ]
-    }
 
     cat("\n", strrep("=", 96), "\n", sep = "")
     cat("  ", b$app, "  (", nrow(ctx), " contexts, ",

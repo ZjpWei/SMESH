@@ -2,20 +2,24 @@
 #   Figure 2 - simulation: benchmark-method comparison
 # =============================================================================
 #
-#  Reads ./Simulation/Sim_CRC_stage1/, writes ./Simulation/Figure/Fig2_*.png
+#  Reads the stage-1 replicates in ./Simulation/Sim_CRC_stage1/ and writes
+#  three panels to ./Simulation/Figure/:
+#    Fig2_b.png  ARI of the estimated clusters, scenarios 2-5
+#    Fig2_c.png  precision and recall of signature detection
+#    Fig2_d.png  scenario 3: precision and recall for shared and for
+#                cluster-specific signatures
 #  Run from the project root: Rscript Rscript/Figure2.R
 # =============================================================================
 
   library('ggplot2')
   library("tidyverse")
-  library("latex2exp")
   library("ggtext")
-  
+
   rm(list = ls())
-  
-  ## Aggregate simulation results ----
+
+  ## Mean and SD over replicates by scenario, signature proportion and method ----
   data.loc.L10 <- "./Simulation/Sim_CRC_stage1/res_Ka"
-  
+
   PRC_all <- NULL
   for(Ka in c(0.1, 0.2, 0.3, 0.4)){
     for(scenario in 1:5){
@@ -27,14 +31,13 @@
           PRC_tmp <- rbind(PRC_tmp, result_mat)
         }
       }
-      PRC_tmp$L <- paste0("L = 10, ", PRC_tmp$data)
       PRC_tmp$scenario <- paste0("Scenario ", scenario)
       PRC_tmp$Ka <- as.character(Ka)
       PRC_all <- rbind(PRC_all, PRC_tmp)
     }
   }
   PRC_all$Method <- factor(PRC_all$method, levels = c("SMESH", "True-cluster FE", "SKM + FE", "SHC + FE", "Melody"))
-  
+
   PRC_sum <- PRC_all %>%
     group_by(scenario, Ka, Method, linetype) %>%
     summarise(
@@ -42,25 +45,26 @@
       sd_P   = sd(Precision,  na.rm = TRUE),
       mean_R = mean(Recall, na.rm = TRUE),
       sd_R   = sd(Recall,  na.rm = TRUE),
-      mean_F1 = mean(F1, na.rm = TRUE),
-      sd_F1   = sd(F1,  na.rm = TRUE),
       mean_ari = mean(ARI, na.rm = TRUE),
       sd_ari   = sd(ARI,  na.rm = TRUE),
       .groups = "drop"
     )
-  
-  ## Generate ARI (Fig2 B) ----
-  p.ari <- PRC_sum %>% filter(scenario != "Scenario 1") %>%
+
+  ## Panel b: ARI ----
+  ## Scenario 1 has a single true cluster.  True-cluster FE is given the true
+  ## clusters and Melody does not cluster the studies, so neither is shown.
+  p.ari <- PRC_sum %>%
+    filter(scenario != "Scenario 1", !Method %in% c("True-cluster FE", "Melody")) %>%
     ggplot(aes(x = Ka, y = mean_ari, color = Method, group = Method)) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
     geom_point(size = 1.5, position = position_dodge(width = 0.4)) +
     geom_errorbar(
-      aes(ymin = pmax(mean_ari - sd_ari, 0), ymax = pmin(mean_ari + sd_ari, 1.2)),
+      aes(ymin = pmax(mean_ari - sd_ari, 0), ymax = pmin(mean_ari + sd_ari, 1)),
       width = 0.15,
       position = position_dodge(width = 0.4)
     ) +
     facet_grid(~scenario) +
-    ylim(0, 1.2) +
+    ylim(0, 1) +
     xlab("Proportion of true signatures") +
     ylab("ARI") +
     scale_color_manual(
@@ -72,16 +76,16 @@
     theme(
       plot.title = element_blank(),
       axis.title.y = element_text(size = 18),
-      axis.title.x = element_text(size = 18),,
+      axis.title.x = element_text(size = 18),
       axis.text.y = element_text(size = 18),
       axis.text.x = element_text(size = 18),
       axis.line = element_line(colour = "black"),
-      
+
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
-      
+
       legend.position = "none",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -89,7 +93,7 @@
       strip.text = element_markdown(size = 18),
       legend.key.width = unit(1.5, "cm")
     ) +  guides(color = guide_legend(order = 1, nrow = 1))
-  
+
   ggsave(
     filename = "./Simulation/Figure/Fig2_b.png",
     plot = p.ari,
@@ -98,8 +102,8 @@
     units = "mm",
     dpi = 300
   )
-  
-  ## Overall signature detection (Fig2 c) ----
+
+  ## Panel c: precision and recall over all signatures ----
   p.precison <- PRC_sum %>%
     ggplot(aes(x = Ka, y = mean_P, color = Method, linetype = linetype,
                group = interaction(Method, linetype))) +
@@ -128,12 +132,12 @@
       axis.text.x = element_blank(),
       axis.ticks.x = element_blank(),
       axis.line = element_line(colour = "black"),
-      
+
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
-      
+
       legend.position = "bottom",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -142,19 +146,19 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
+
   p.recall <- PRC_sum %>%
     ggplot(aes(x = Ka, y = mean_R, color = Method, linetype = linetype,
                group = interaction(Method, linetype))) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
     geom_point(size = 1.5, position = position_dodge(width = 0.4)) +
     geom_errorbar(
-      aes(ymin = pmax(mean_R - sd_R, 0.8), ymax = pmin(mean_R + sd_R, 1)),
+      aes(ymin = pmax(mean_R - sd_R, 0.5), ymax = pmin(mean_R + sd_R, 1)),
       width = 0.15,
       position = position_dodge(width = 0.4)
     ) +
     facet_grid(~scenario) +
-    ylim(0.8, 1) +
+    ylim(0.5, 1) +
     xlab("Proportion of true signatures") +
     ylab("Recall") +
     scale_color_manual(
@@ -169,12 +173,12 @@
       axis.title.x = element_text(size = 18),
       axis.text = element_text(size = 18),
       axis.line = element_line(colour = "black"),
-      
+
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
-      
+
       legend.position = "bottom",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -183,23 +187,20 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
-  ## Generate figure result for all signature
+
   g_c <-  ggpubr::ggarrange(p.precison, p.recall, ncol = 1, common.legend = TRUE,
-                            legend = "none", align = "v", axis = "lr", heights = c(1, 1.1))
-  
+                            legend = "none", align = "v", heights = c(1, 1.1))
+
   ggsave(
     filename = "./Simulation/Figure/Fig2_c.png",
     plot = g_c,
     width = 350,
-    height = 240,
+    height = 163,
     units = "mm",
     dpi = 300
   )
-  
-  ## Signature detection by type for scenario 3 (Fig d) ----
-  data.loc.L10 <- "./Simulation/Sim_CRC_stage1/res_Ka"
-  
+
+  ## Panel d: scenario 3, shared and cluster-specific signatures ----
   PRC_all <- NULL
   for(Ka in c(0.1, 0.2, 0.3, 0.4)){
     PRC_tmp <- NULL
@@ -209,13 +210,12 @@
         PRC_tmp <- rbind(PRC_tmp, result_mat)
       }
     }
-    PRC_tmp$L <- paste0("L = 10, ", PRC_tmp$data)
     PRC_tmp$scenario <- "Scenario 3"
     PRC_tmp$Ka <- as.character(Ka)
     PRC_all <- rbind(PRC_all, PRC_tmp)
   }
   PRC_all$Method <- factor(PRC_all$method, levels = c("SMESH", "True-cluster FE", "SKM + FE", "SHC + FE", "Melody"))
-  
+
   PRC_sum <- rbind(
     PRC_all %>%
       group_by(scenario, Ka, Method) %>%
@@ -255,8 +255,7 @@
       )
   ) %>% dplyr::mutate(setting = factor(setting, levels = c("Shared signatures", "Cluster-specific")),
                       value   = factor(value, levels = c("Precision", "Recall")))
-  
-  ## Generate figure result for all signature
+
   p.1 <- PRC_sum %>% filter(setting == "Shared signatures") %>%
     ggplot(aes(x = Ka, y = mean, color = Method, group = Method )) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
@@ -282,12 +281,12 @@
       axis.title.x = element_blank(),
       axis.text = element_text(size = 18),
       axis.line = element_line(colour = "black"),
-      
+
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
-      
+
       legend.position = "none",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -296,7 +295,7 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
+
   p.2 <- PRC_sum %>% filter(setting == "Cluster-specific") %>%
     ggplot(aes(x = Ka, y = mean, color = Method, group = Method )) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
@@ -322,12 +321,12 @@
       axis.title.x = element_blank(),
       axis.text = element_text(size = 18),
       axis.line = element_line(colour = "black"),
-      
+
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
-      
+
       legend.position = "none",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -336,9 +335,9 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
+
   g_d <- ggpubr::ggarrange(p.1, p.2, ncol = 2, align = "v", common.legend = TRUE, legend = "none")
-  
+
   ggsave(
     filename = "./Simulation/Figure/Fig2_d.png",
     plot = g_d,
@@ -347,5 +346,4 @@
     units = "mm",
     dpi = 300
   )
-  
-  
+

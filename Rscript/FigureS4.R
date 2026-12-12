@@ -3,57 +3,57 @@
 #
 #  Run from the project root: Rscript Rscript/FigureS4.R
 # =============================================================================
-#  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor
+#  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor,
+#           all at the G that SMESH-PALM selects on all data
 #  Panel B  number of clusters selected, all data vs leave-one-context-out
-#  Panel C  retention, stability and ARI under leave-one-context-out, every fit
-#           read at the number of clusters it selects itself
-#  Panel D  cluster assignments across methods
-#  Panel E  signature counts and Jaccard overlap across methods
+#  Panel C  retention, stability and ARI of the four SMESH fits under
+#           leave-one-context-out, every fit read at the number of clusters it
+#           selects itself
 #
-#  Display order matches the main figure (see Rscript/Figure5.R): clusters run
-#  most parsimonious first, studies are ordered inside a cluster by
-#  hierarchical clustering of their summary statistics.
+#  G is the candidate with the smallest GIC (EBIC), the smaller G on a tie.
+#  Clusters are drawn in the order of the main figure (Rscript/Figure5.R), the
+#  most parsimonious first.
+#
+#  Writes HGMT_analysis/Figure/SFig6_A.png, SFig6_B.png and SFig6_C.png.
 # =============================================================================
-  
+
   rm(list = ls())
-  
+
   library(dplyr)
-  library(tidyr)
   library(tibble)
   library(ggplot2)
-  library(purrr)
-  library(clue)
-  
+
   source("./utility/heatmap_util.R")
-  
+
   ## ---- configuration ---------------------------------------------------------
   loso_dir  <- "./HGMT_analysis/HGMT_loso"
   model_dir <- "./HGMT_analysis/Model"
   data_dir  <- "./HGMT_analysis/Data"
   fig_dir   <- "./HGMT_analysis/Figure"
-  
+
   ## Panels B and C take their runs from the contexts in the summary statistics
   ## (s1 to s11, one held out each, and s100 for all data).
-  G_grid    <- 2:6       # candidate cluster counts
+  G_grid    <- 1:6       # candidate cluster counts
 
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
-  
-  ## Each method's fitting script saves its model under a different object name.
+
+  ## Object name of each method's model in the files that
+  ## Analysis/4_real_data_analysis.R saves.
   model_object <- c(
     SMESH    = "SMESH_model",
     ANCOMBC2 = "ANCOMBC2_model",
     LinDA    = "LinDA_model",
-    MaAsLin3 = "MaAsLin2_model"   # legacy object name, kept for the saved files
+    MaAsLin3 = "MaAsLin2_model"
   )
-  
-  ## Label used in the figures -> object name inside the .Rdata files.
+
+  ## Label used in the figures -> method name in the file names.
   gic_methods <- c(
     "SMESH-PALM"     = "SMESH",
     "SMESH-ANCOMBC2" = "ANCOMBC2",
     "SMESH-LinDA"    = "LinDA",
     "SMESH-MaAsLin3" = "MaAsLin3"
   )
-  
+
   #' Load one fit: `Model<G>_<method>_s<s>.Rdata`.
   load_fit <- function(method, G, s) {
     f <- file.path(loso_dir, paste0("Model", G, "_", method, "_s", s, ".Rdata"))
@@ -61,72 +61,77 @@
     load(f, envir = e)
     get(model_object[[method]], envir = e)
   }
-  
-  #' Load the `tab` (cluster / study) saved by the SKM and SHC scripts.
+
+  #' Cluster of each study for SKM or SHC, from the `tab` (cluster / study) that
+  #' Analysis/4_real_data_analysis.R saves.
   load_tab <- function(method, G, s) {
     f <- file.path(loso_dir, paste0("Model", G, "_", method, "_s", s, ".Rdata"))
     e <- new.env()
     load(f, envir = e)
     setNames(e$tab$cluster, e$tab$study)
   }
-  
+
   #' Hard cluster assignment, named by study.
   cluster_vec <- function(model) {
     setNames(apply(model$disease$W, 1, which.max), rownames(model$disease$W))
   }
-  
-  #' The G with the smallest GIC among the candidates (the smaller G on a tie),
-  #' which is how smesh.summary() chooses G.
+
+  #' The G with the smallest GIC over the candidates (the smaller G on a tie).
+  #' Every fit must be an EBIC fit (support.ic = "EBIC" in
+  #' Analysis/4_real_data_analysis.R), whose GIC is the one compared across G.
   #'
-  #' The saved GIC already carries the parsimony margin for the number of
-  #' clusters, so nothing is added here.
+  #' Panels A, B and C share this function, so the G a fit is read at and the
+  #' G drawn for it cannot drift apart.
   select_G <- function(method, s, G_grid. = G_grid) {
-    gic <- vapply(G_grid., function(g) load_fit(method, g, s)$disease$gic, numeric(1))
+    gic <- vapply(G_grid., function(g) {
+      d <- load_fit(method, g, s)$disease
+      if (!identical(d$support.ic, "EBIC"))
+        stop(method, " at G = ", g, ", s = ", s, " is not an EBIC fit; refit it with ",
+             "Analysis/4_real_data_analysis.R")
+      d$gic
+    }, numeric(1))
     G_grid.[which.min(gic)]
   }
-  
-  
+
+
   # =============================================================================
   #  Panel A - cluster-level effects, method by method
   # =============================================================================
-  
+
   load(file.path(data_dir, "Summary_stat_SMESH.Rdata"))   # summary_stat_meta_filter
-  
-  ## The panels compare methods at a common G, the one reported in the main text.
-  G <- 4
-  
+
+  ## Panel A compares the methods at one G, the one SMESH-PALM selects on all
+  ## data.
+  G <- select_G("SMESH", 100)
+  message("Panel A: G = ", G, " (SMESH-PALM, all data)")
+
   SMESH_model    <- load_fit("SMESH",    G, 100)
   ANCOMBC2_model <- load_fit("ANCOMBC2", G, 100)
   LinDA_model    <- load_fit("LinDA",    G, 100)
   MaAsLin2_model <- load_fit("MaAsLin3", G, 100)
-  
+
   SHC_tab <- load_tab("SHC", G, 100)
   SKM_tab <- load_tab("SKM", G, 100)
-  
-  load(file.path(model_dir, "SHC_FE_G4.Rdata"));    SHC_detect <- detect.signal
-  load(file.path(model_dir, "SKMean_FE_G4.Rdata")); SKM_detect <- detect.signal
+
+  load(file.path(model_dir, sprintf("SHC_FE_G%d.Rdata", G)));    SHC_detect <- detect.signal
+  load(file.path(model_dir, sprintf("SKMean_FE_G%d.Rdata", G))); SKM_detect <- detect.signal
   load(file.path(model_dir, "Melody_model.Rdata"))  # Melody_mod
-  
+
   W          <- round(SMESH_model$disease$W)
   feature.ID <- rownames(SMESH_model$disease$mu)
   ref_cluster <- cluster_vec(SMESH_model)
-  
+
   stats <- summary_stat_matrices(summary_stat_meta_filter, feature.ID)
   beta  <- mask_unobserved_clusters(SMESH_model$disease$mu, W, stats$est)
-  
+
   ## ---- display order (same rule as the main figure) --------------------------
   cluster_order <- order_clusters_by_selection(beta)
-  ## Same feature subset as the main figure: only the selected signatures drive
-  ## the within-cluster ordering, otherwise the two figures disagree.
-  sel_rows      <- function(b) names(which(rowSums(b != 0) > 0))
-  study_order   <- order_studies_within_clusters(stats$est[sel_rows(beta), ],
-                                                 W, cluster_order)
   estimable     <- estimable_clusters(W, stats$est)
   species_lst   <- build_signature_groups(beta, cluster_order, estimable = estimable)
 
-  ## Estimability is a property of each back-end's OWN summaries - ANCOMBC2 and
-  ## MaAsLin3 cannot estimate features PALM can - so every method is paired with
-  ## the summaries it was fitted on.  SKM+FE and SHC+FE run on the PALM ones.
+  ## Which clusters can estimate a feature depends on the summary statistics a
+  ## method was fitted on, so every method is paired with its own.  SKM+FE and
+  ## SHC+FE are fitted on the PALM summaries.
   load_sums <- function(file, obj) {
     e <- new.env(); load(file.path(data_dir, file), envir = e); get(obj, envir = e)
   }
@@ -142,9 +147,9 @@
     "SHC+FE"         = stats$est
   )
 
-  ## Each row block: the effect matrix, the membership it came from, and its
-  ## columns in reference display order so the blocks line up cluster-for-cluster
-  ## with SMESH-PALM.
+  ## One row block per method: its effect matrix, its cluster assignment and its
+  ## membership matrix.  The block's columns are put in the reference display
+  ## order, so the blocks line up cluster for cluster with SMESH-PALM.
   meta_panels <- list(
     list(label = "SMESH-PALM",     AA = SMESH_model$disease$mu,    cl = ref_cluster,
          W = W),
@@ -179,11 +184,11 @@
       estimable    = Ecl
     )
   })
-  
+
   ## Melody fits one pooled model, so it contributes a single row.
   melody_mat <- matrix(Melody_mod$disease$coef, ncol = 1,
                        dimnames = list(names(Melody_mod$disease$coef), "1"))
-  
+
   g_A_lst <- c(g_A_lst, list(
     plot.single.study.heatmap.meta(
       x            = 1,
@@ -196,16 +201,16 @@
       text         = FALSE
     )
   ))
-  
+
   g_A <- ggpubr::ggarrange(plotlist = g_A_lst, ncol = 1)
-  
+
   ggsave(
     filename = file.path(fig_dir, "SFig6_A.png"),
     plot = g_A,
     width = 700, height = 320, units = "mm", dpi = 300
   )
-  
-  
+
+
   # =============================================================================
   #  Number of clusters each fit selects
   # =============================================================================
@@ -215,7 +220,7 @@
   study_id <- names(summary_stat_meta_filter)
   runs     <- c(seq_along(study_id), 100)   # leave-one-context-out runs, then all data
 
-  ## G_sel[run, method]: the G with the smallest GIC for that fit.
+  ## G_sel[run, method]: the G with the smallest GIC of that fit.
   G_sel <- vapply(gic_methods, function(m) {
     vapply(runs, function(s) select_G(m, s), numeric(1))
   }, numeric(length(runs)))
@@ -234,10 +239,14 @@
     )
   }))
 
-  ## SKM and SHC take G as given rather than selecting it.
-  G_tab <- bind_rows(G_tab, expand_grid(
-    Method = c("SKM+FE", "SHC+FE"),
-    tibble(G = 1, type = ifelse(runs == 100, "ALL", "LOCO"))
+  ## SKM and SHC choose G by the gap statistic with the one-standard-error rule
+  ## (Analysis/7_skm_shc_gap.R), on the same runs.
+  load(file.path(model_dir, "SKM_SHC_gap.Rdata"))   # gap_G
+  stopifnot(setequal(gap_G$s, runs), all(table(gap_G$method) == length(runs)))
+  G_tab <- bind_rows(G_tab, tibble(
+    Method = paste0(gap_G$method, "+FE"),
+    G      = gap_G$G,
+    type   = ifelse(gap_G$s == 100, "ALL", "LOCO")
   ))
 
   method_order_B <- c(names(gic_methods), "SKM+FE", "SHC+FE")
@@ -298,9 +307,8 @@
 
   res$Method <- factor(res$Method, levels = names(gic_methods))
 
-  ## The three metrics share everything but the y variable and its label.
-  ## `coord_cartesian` zooms rather than filtering, so nothing is dropped
-  ## silently if a value falls outside the nominal range.
+  ## One box plot per metric.  `coord_cartesian` zooms rather than filtering, so
+  ## nothing is dropped silently if a value falls outside the nominal range.
   metric_box <- function(y, y_lab, y_lim = c(0, 1)) {
     ggplot(res, aes(x = Method, y = .data[[y]])) +
       geom_boxplot(outlier.shape = 16) +
@@ -323,7 +331,7 @@
     list(
       metric_box("retain",    "Retention"),
       metric_box("stability", "Stability"),
-      ## ARI is bounded by [-1, 1], not [0, 1].
+      ## ARI can be negative, so its axis extends below 0 when needed.
       metric_box("ari",       "ARI", y_lim = range(c(0, 1, res$ari)))
     ),
     nrow = 1
@@ -334,83 +342,3 @@
     plot = g_C,
     width = 250, height = 100, units = "mm", dpi = 300
   )
-  
-  
-  # # =============================================================================
-  # #  Panel D - cluster assignments across methods
-  # # =============================================================================
-  # #  Panels D and E use each method at its own selected G, so a method that
-  # #  prefers more clusters than the reference gets its own extra colours.
-  # 
-  # SMESH_best    <- load_fit("SMESH",    best_G[["SMESH-PALM"]],     100)
-  # ANCOMBC2_best <- load_fit("ANCOMBC2", best_G[["SMESH-ANCOMBC2"]], 100)
-  # LinDA_best    <- load_fit("LinDA",    best_G[["SMESH-LinDA"]],    100)
-  # MaAsLin2_best <- load_fit("MaAsLin3", best_G[["SMESH-MaAsLin3"]], 100)
-  # 
-  # ## Re-derive the display order for the selected-G reference fit.
-  # W_best     <- round(SMESH_best$disease$W)
-  # G_best     <- ncol(W_best)
-  # beta_best  <- mask_unobserved_clusters(SMESH_best$disease$mu, W_best, stats$est)
-  # 
-  # cluster_order_best <- order_clusters_by_selection(beta_best)
-  # study_order_best   <- order_studies_within_clusters(stats$est[sel_rows(beta_best), ],
-  #                                                     W_best, cluster_order_best)
-  # 
-  # ## Head-room for competitors that split further than the reference.
-  # n_extra <- max(0, max(vapply(
-  #   list(ANCOMBC2_best, LinDA_best, MaAsLin2_best),
-  #   function(m) ncol(m$disease$W), numeric(1)
-  # )) - G_best)
-  # 
-  # g_D <- plot.cluster(
-  #   x            = rev(cluster_order_best),
-  #   cluster_cols = cluster_palette_reversed(G_best, n_extra = n_extra),
-  #   study_order  = rev(study_order_best),
-  #   ref   = list("SMESH-PALM" = cluster_vec(SMESH_best)),
-  #   other = list(
-  #     "SMESH-ANCOMBC2" = cluster_vec(ANCOMBC2_best),
-  #     "SMESH-LinDA"    = cluster_vec(LinDA_best),
-  #     "SMESH-MaAsLin3" = cluster_vec(MaAsLin2_best)
-  #   ),
-  #   height_gap = 0.50
-  # )
-  # 
-  # ggsave(
-  #   filename = file.path(fig_dir, "SFig6_D.png"),
-  #   plot = g_D,
-  #   width = 170, height = 60, units = "mm", dpi = 300
-  # )
-  # 
-  # 
-  # # =============================================================================
-  # #  Panel E - shared vs context-dependent signatures across methods
-  # # =============================================================================
-  # 
-  # selected_in_all <- function(mu) names(which(apply(mu, 1, function(d) all(d != 0))))
-  # selected_in_any <- function(mu) names(which(rowSums(mu != 0) > 0))
-  # 
-  # method_mu <- list(
-  #   "SMESH-PALM"     = SMESH_best$disease$mu,
-  #   "SMESH-ANCOMBC2" = ANCOMBC2_best$disease$mu,
-  #   "SMESH-LinDA"    = LinDA_best$disease$mu,
-  #   "SMESH-MaAsLin3" = MaAsLin2_best$disease$mu
-  # )
-  # 
-  # shared_lst   <- lapply(method_mu, selected_in_all)
-  # specific_lst <- Map(function(mu, shared) setdiff(selected_in_any(mu), shared),
-  #                     method_mu, shared_lst)
-  # 
-  # g_E <- plot_panel_E_bar(
-  #   shared_lst   = shared_lst,
-  #   specific_lst = specific_lst,
-  #   ref_method   = "SMESH-PALM",
-  #   method_order = names(method_mu),
-  #   col_shared   = "#222222",
-  #   col_specific = "#8FA3B0"
-  # )
-  # 
-  # ggsave(
-  #   filename = file.path(fig_dir, "SFig6_E.png"),
-  #   plot = g_E,
-  #   width = 350, height = 100, units = "mm", dpi = 300
-  # )

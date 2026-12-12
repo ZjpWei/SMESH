@@ -1,26 +1,27 @@
 # =============================================================================
 #   Figure S5 - colorectal neoplasia application, sensitivity analyses
-# =============================================================================
-#  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor
-#  Panel B  number of clusters selected, all data vs leave-one-context-out
-#  Panel C  retention, stability and ARI under leave-one-context-out, every fit
-#           read at the number of clusters it selects itself
-#  Panel D  cluster assignments across methods
-#  Panel E  signature counts and Jaccard overlap across methods
 #
-#  Display order matches the main figure (see Rscript/Figure6.R): clusters run most
-#  parsimonious first, and studies inside a cluster are ordered by disease
-#  stage, Adenoma -> early -> late.
+#  Run from the project root: Rscript Rscript/FigureS5.R
+# =============================================================================
+#  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor,
+#           all at the G that SMESH-PALM selects on all data
+#  Panel B  number of clusters selected, all data vs leave-one-context-out
+#  Panel C  retention, stability and ARI of the four SMESH fits under
+#           leave-one-context-out, every fit read at the number of clusters it
+#           selects itself
+#
+#  G is the candidate with the smallest GIC (EBIC), the smaller G on a tie.
+#  Clusters are drawn in the order of the main figure (Rscript/Figure6.R), the
+#  most parsimonious first.
+#
+#  Writes CRC_analysis/Figure/SFig6_A.png, SFig6_B.png and SFig6_C.png.
 # =============================================================================
 
   rm(list = ls())
 
   library(dplyr)
-  library(tidyr)
   library(tibble)
   library(ggplot2)
-  library(purrr)
-  library(clue)
   library(patchwork)
 
   source("./utility/heatmap_util.R")
@@ -31,22 +32,20 @@
   data_dir  <- "./CRC_analysis/Data"
   fig_dir   <- "./CRC_analysis/Figure"
 
-  G_grid  <- 2:5      # candidate cluster counts
-
-  ## Studies are named "<study>:<stage>"; this is the order stages appear in.
-  stage_levels <- c("Adenoma", "early", "late")
+  G_grid  <- 1:5      # candidate cluster counts
 
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
 
-  ## Each method's fitting script saves its model under a different object name.
+  ## Object name of each method's model in the files that
+  ## Analysis/4_real_data_analysis.R saves.
   model_object <- c(
     SMESH    = "SMESH_model",
     ANCOMBC2 = "ANCOMBC2_model",
     LinDA    = "LinDA_model",
-    MaAsLin3 = "MaAsLin2_model"   # legacy object name, kept for the saved files
+    MaAsLin3 = "MaAsLin2_model"
   )
 
-  ## Label used in the figures -> object name inside the .Rdata files.
+  ## Label used in the figures -> method name in the file names.
   gic_methods <- c(
     "SMESH-PALM"     = "SMESH",
     "SMESH-ANCOMBC2" = "ANCOMBC2",
@@ -62,7 +61,8 @@
     get(model_object[[method]], envir = e)
   }
 
-  #' Load the `tab` (cluster / study) saved by the SKM and SHC scripts.
+  #' Cluster of each study for SKM or SHC, from the `tab` (cluster / study) that
+  #' Analysis/4_real_data_analysis.R saves.
   load_tab <- function(method, G, s) {
     f <- file.path(loso_dir, paste0("Model", G, "_", method, "_s", s, ".Rdata"))
     e <- new.env()
@@ -75,14 +75,20 @@
     setNames(apply(model$disease$W, 1, which.max), rownames(model$disease$W))
   }
 
-  #' The G with the smallest GIC among the candidates (the smaller G on a tie),
-  #' which is how smesh.summary() chooses G.
+  #' The G with the smallest GIC over the candidates (the smaller G on a tie).
+  #' Every fit must be an EBIC fit (support.ic = "EBIC" in
+  #' Analysis/4_real_data_analysis.R), whose GIC is the one compared across G.
   #'
-  #' The saved GIC already carries the parsimony margin for the number of
-  #' clusters, so nothing is added here.  Panels B and C share this function,
-  #' so the G a fit is read at and the G drawn for it cannot drift apart.
+  #' Panels A, B and C share this function, so the G a fit is read at and the
+  #' G drawn for it cannot drift apart.
   select_G <- function(method, s, G_grid. = G_grid) {
-    gic <- vapply(G_grid., function(g) load_fit(method, g, s)$disease$gic, numeric(1))
+    gic <- vapply(G_grid., function(g) {
+      d <- load_fit(method, g, s)$disease
+      if (!identical(d$support.ic, "EBIC"))
+        stop(method, " at G = ", g, ", s = ", s, " is not an EBIC fit; refit it with ",
+             "Analysis/4_real_data_analysis.R")
+      d$gic
+    }, numeric(1))
     G_grid.[which.min(gic)]
   }
 
@@ -93,8 +99,10 @@
 
   load(file.path(data_dir, "Summary_stat_SMESH.Rdata"))   # summary_stat_filter
 
-  ## The panels compare methods at a common G, the one reported in the main text.
-  G <- 2
+  ## Panel A compares the methods at one G, the one SMESH-PALM selects on all
+  ## data.
+  G <- select_G("SMESH", 100)
+  message("Panel A: G = ", G, " (SMESH-PALM, all data)")
 
   SMESH_model    <- load_fit("SMESH",    G, 100)
   ANCOMBC2_model <- load_fit("ANCOMBC2", G, 100)
@@ -104,8 +112,8 @@
   SHC_tab <- load_tab("SHC", G, 100)
   SKM_tab <- load_tab("SKM", G, 100)
 
-  load(file.path(model_dir, "SHC_FE_G2.Rdata"));    SHC_detect <- detect.signal
-  load(file.path(model_dir, "SKMean_FE_G2.Rdata")); SKM_detect <- detect.signal
+  load(file.path(model_dir, sprintf("SHC_FE_G%d.Rdata", G)));    SHC_detect <- detect.signal
+  load(file.path(model_dir, sprintf("SKMean_FE_G%d.Rdata", G))); SKM_detect <- detect.signal
   load(file.path(model_dir, "Melody_model.Rdata"))  # Melody_mod
 
   W           <- round(SMESH_model$disease$W)
@@ -116,14 +124,12 @@
   beta  <- mask_unobserved_clusters(SMESH_model$disease$mu, W, stats$est)
 
   ## ---- display order (same rule as the main figure) --------------------------
-  stage <- setNames(sub(".*:", "", rownames(W)), rownames(W))
-
   cluster_order <- order_clusters_by_selection(beta)
-  study_order   <- order_studies_by_key(stage, W, cluster_order, stage_levels)
   species_lst   <- build_signature_groups(beta, cluster_order)
 
-  ## Each row block: the effect matrix, and its columns in reference display
-  ## order so the blocks line up cluster-for-cluster with SMESH-PALM.
+  ## One row block per method: its effect matrix and its cluster assignment.
+  ## The block's columns are put in the reference display order, so the blocks
+  ## line up cluster for cluster with SMESH-PALM.
   meta_panels <- list(
     list(label = "SMESH-PALM",     AA = beta,                      cl = ref_cluster),
     list(label = "SMESH-ANCOMBC2", AA = ANCOMBC2_model$disease$mu, cl = cluster_vec(ANCOMBC2_model)),
@@ -181,7 +187,7 @@
   study_id <- names(summary_stat_filter)
   runs     <- c(seq_along(study_id), 100)   # leave-one-context-out runs, then all data
 
-  ## G_sel[run, method]: the G with the smallest GIC for that fit.
+  ## G_sel[run, method]: the G with the smallest GIC of that fit.
   G_sel <- vapply(gic_methods, function(m) {
     vapply(runs, function(s) select_G(m, s), numeric(1))
   }, numeric(length(runs)))
@@ -200,10 +206,14 @@
     )
   }))
 
-  ## SKM and SHC take G as given rather than selecting it.
-  G_tab <- bind_rows(G_tab, expand_grid(
-    Method = c("SKM+FE", "SHC+FE"),
-    tibble(G = 1, type = ifelse(runs == 100, "ALL", "LOCO"))
+  ## SKM and SHC choose G by the gap statistic with the one-standard-error rule
+  ## (Analysis/7_skm_shc_gap.R), on the same runs.
+  load(file.path(model_dir, "SKM_SHC_gap.Rdata"))   # gap_G
+  stopifnot(setequal(gap_G$s, runs), all(table(gap_G$method) == length(runs)))
+  G_tab <- bind_rows(G_tab, tibble(
+    Method = paste0(gap_G$method, "+FE"),
+    G      = gap_G$G,
+    type   = ifelse(gap_G$s == 100, "ALL", "LOCO")
   ))
 
   method_order_B <- c(names(gic_methods), "SKM+FE", "SHC+FE")
@@ -264,9 +274,8 @@
 
   res$Method <- factor(res$Method, levels = names(gic_methods))
 
-  ## The three metrics share everything but the y variable and its label.
-  ## `coord_cartesian` zooms rather than filtering, so nothing is dropped
-  ## silently if a value falls outside the nominal range.
+  ## One box plot per metric.  `coord_cartesian` zooms rather than filtering, so
+  ## nothing is dropped silently if a value falls outside the nominal range.
   metric_box <- function(y, y_lab, y_lim = c(0, 1)) {
     ggplot(res, aes(x = Method, y = .data[[y]])) +
       geom_boxplot(outlier.shape = 16) +
@@ -289,7 +298,7 @@
     list(
       metric_box("retain",    "Retention"),
       metric_box("stability", "Stability"),
-      ## ARI is bounded by [-1, 1], not [0, 1].
+      ## ARI can be negative, so its axis extends below 0 when needed.
       metric_box("ari",       "ARI", y_lim = range(c(0, 1, res$ari)))
     ),
     nrow = 1

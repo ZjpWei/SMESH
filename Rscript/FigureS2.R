@@ -2,24 +2,24 @@
 #   Figure S2 - simulation: signature-type-specific detection, input summary statistics
 # =============================================================================
 #
-#  Reads ./Simulation/Sim_CRC_stage2/, writes ./Simulation/Figure/SFig2_*.png
+#  Reads the stage-2 replicates in ./Simulation/Sim_CRC_stage2/ and writes
+#  two panels to ./Simulation/Figure/:
+#    SFig2_A.png  precision and recall for shared signatures
+#    SFig2_B.png  precision and recall for cluster-specific signatures,
+#                 scenarios 2-5
 #  Run from the project root: Rscript Rscript/FigureS2.R
 # =============================================================================
 
-  # Packages ----
   library('ggplot2')
   library("tidyverse")
-  library("latex2exp")
   library("ggtext")
-  
+
   rm(list = ls())
-  
-  ########################### Stage 1 simulation results ###########################
-  ## Proportion of true signatures
-  ## Analysis/2_simulation_stage2.R writes one file per method, named for the
-  ## method it fitted: palm_res_..., ancombc2_res_..., linda_res_...,
-  ## maaslin3_res_....  All four prefixes are read here and distinguished by the
-  ## `method` column each object carries.
+
+  ## Stage-2 results ----
+  ## Analysis/2_simulation_stage2.R writes one file per method and replicate,
+  ## prefixed by the method: palm_res_..., ancombc2_res_..., linda_res_...,
+  ## maaslin3_res_....  The `method` column of result_mat identifies the method.
   data.loc.L10 <- "./Simulation/Sim_CRC_stage2/"
   prefixes <- c("palm", "ancombc2", "linda", "maaslin3")
 
@@ -42,20 +42,13 @@
              " -- extract Simulation/Sim_CRC_stage2.tar.gz first")
       PRC_tmp$scenario <- paste0("Scenario ", scenario)
       PRC_tmp$Ka <- as.character(Ka)
-      if(scenario == 1){
-        PRC_tmp$true_G <- 1
-      }else if(scenario == 2 | scenario == 4){
-        PRC_tmp$true_G <- 2
-      }else if(scenario == 3 | scenario == 5){
-        PRC_tmp$true_G <- 3
-      }
       PRC_all <- rbind(PRC_all, PRC_tmp)
     }
   }
-  PRC_all$Method <- factor(PRC_all$method, levels = c("SMESH-PALM", "SMESH-ANCOMBC2", "SMESH-LinDA", "SMESH-MaAsLin3"), 
+  PRC_all$Method <- factor(PRC_all$method, levels = c("SMESH-PALM", "SMESH-ANCOMBC2", "SMESH-LinDA", "SMESH-MaAsLin3"),
                            labels = c("PALM", "ANCOMBC2", "LinDA", "MaAsLin3"))
-  
-  ## Figure A
+
+  ## Panel A: shared signatures, mean and SD over replicates ----
   PRC_sum <- PRC_all %>%
     group_by(scenario, Ka, Method) %>%
     summarise(
@@ -63,12 +56,9 @@
       sd_P   = sd(Precision_hom,  na.rm = TRUE),
       mean_R = mean(Recall_hom, na.rm = TRUE),
       sd_R   = sd(Recall_hom,  na.rm = TRUE),
-      mean_F1 = mean(F1_hom, na.rm = TRUE),
-      sd_F1   = sd(F1_hom,  na.rm = TRUE),
       .groups = "drop"
     )
-  
-  ## Generate figure result for all signature
+
   p.precison <- PRC_sum %>%
     ggplot(aes(x = Ka, y = mean_P, color = Method, group = Method)) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
@@ -100,12 +90,12 @@
       axis.text.x = element_blank(),
       axis.ticks.x = element_blank(),
       axis.line = element_line(colour = "black"),
-      
+
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
-      
+
       legend.position = "bottom",
       legend.box = "vertical",
       legend.title = element_text(size = 18),
@@ -114,7 +104,7 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
+
   p.recall <- PRC_sum %>%
     ggplot(aes(x = Ka, y = mean_R, color = Method, group = Method)) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
@@ -140,12 +130,12 @@
       axis.title.x = element_text(size = 18),
       axis.text = element_text(size = 18),
       axis.line = element_line(colour = "black"),
-      
+
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
-      
+
       legend.position = "bottom",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -155,9 +145,9 @@
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
 
-  g_A <- ggpubr::ggarrange(p.precison, p.recall, ncol = 1, common.legend = TRUE,  
+  g_A <- ggpubr::ggarrange(p.precison, p.recall, ncol = 1, common.legend = TRUE,
                            heights = c(1, 1.1), legend = "none")
-  
+
   ggsave(
     filename = "./Simulation/Figure/SFig2_A.png",
     plot = g_A,
@@ -166,8 +156,9 @@
     units = "mm",
     dpi = 300
   )
-  
-  ## Figure B
+
+  ## Panel B: cluster-specific signatures, mean and SD over replicates ----
+  ## Scenario 1 has a single true cluster and no cluster-specific signatures.
   PRC_sum <- PRC_all %>%
     group_by(scenario, Ka, Method) %>%
     summarise(
@@ -175,12 +166,9 @@
       sd_P   = sd(Precision_het,  na.rm = TRUE),
       mean_R = mean(Recall_het, na.rm = TRUE),
       sd_R   = sd(Recall_het,  na.rm = TRUE),
-      mean_F1 = mean(F1_het, na.rm = TRUE),
-      sd_F1   = sd(F1_het,  na.rm = TRUE),
       .groups = "drop"
     ) %>% dplyr::filter(scenario != "Scenario 1")
-  
-  ## Generate figure result for all signature
+
   p.precison <- PRC_sum %>%
     ggplot(aes(x = Ka, y = mean_P, color = Method, group = Method)) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
@@ -208,12 +196,12 @@
       axis.text.x = element_blank(),
       axis.ticks.x = element_blank(),
       axis.line = element_line(colour = "black"),
-      
+
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
-      
+
       legend.position = "bottom",
       legend.box = "vertical",
       legend.title = element_text(size = 18),
@@ -222,7 +210,7 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
+
   p.recall <- PRC_sum %>%
     ggplot(aes(x = Ka, y = mean_R, color = Method, group = Method)) +
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
@@ -248,12 +236,12 @@
       axis.title.x = element_text(size = 18),
       axis.text = element_text(size = 18),
       axis.line = element_line(colour = "black"),
-      
+
       panel.border = element_rect(colour = "black", fill = NA),
       panel.background = element_rect(fill = "white"),
       panel.grid.major = element_line(colour = "white", linetype = "dotted"),
       panel.grid.minor = element_blank(),
-      
+
       legend.position = "bottom",
       legend.box = "vertical",
       legend.title = element_blank(),
@@ -262,10 +250,10 @@
       legend.key.width = unit(1.5, "cm")
     ) +
     guides(color = guide_legend(order = 1, nrow = 1))
-  
-  g_B <- ggpubr::ggarrange(p.precison, p.recall, ncol = 1, common.legend = TRUE,  
+
+  g_B <- ggpubr::ggarrange(p.precison, p.recall, ncol = 1, common.legend = TRUE,
                            heights = c(1, 1.1), legend = "none")
-  
+
   ggsave(
     filename = "./Simulation/Figure/SFig2_B.png",
     plot = g_B,
@@ -274,4 +262,4 @@
     units = "mm",
     dpi = 300
   )
-  
+

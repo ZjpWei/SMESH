@@ -2,6 +2,15 @@
 #   Figure S3 - pan-disease application, sensitivity analyses
 #
 #  Run from the project root: Rscript Rscript/FigureS3.R
+#
+#  Inputs   GMrepo_analysis/Data/Summary_stat_SMESH.Rdata
+#                                         Analysis/3_summary_statistics.R
+#           GMrepo_analysis/GMrepo_loso   fits of Analysis/4_real_data_analysis.R
+#           GMrepo_analysis/Model         Analysis/6_comparison_models.R and
+#                                         Analysis/7_skm_shc_gap.R
+#           GMrepo_analysis/Sensitivity   Analysis/5_gmrepo_sensitivity.R
+#           Data/GMrepo/taxon_id_genus_lookup.csv
+#  Output   GMrepo_analysis/Figure/SFig6_A.png ... SFig6_D.png
 # =============================================================================
 #  Panel A  cluster-level effects, SMESH-PALM stacked against every competitor
 #  Panel B  number of clusters selected, all data vs leave-one-context-out
@@ -13,36 +22,33 @@
 #  most parsimonious first, studies are ordered inside a cluster by
 #  hierarchical clustering of their summary statistics.
 # =============================================================================
-  
+
   rm(list = ls())
-  
+
   library(dplyr)
-  library(tidyr)
   library(tibble)
   library(ggplot2)
-  library(purrr)
-  library(clue)
-  
+
   source("./utility/heatmap_util.R")
-  
+
   ## ---- configuration ---------------------------------------------------------
   loso_dir  <- "./GMrepo_analysis/GMrepo_loso"
   model_dir <- "./GMrepo_analysis/Model"
   data_dir  <- "./GMrepo_analysis/Data"
   fig_dir   <- "./GMrepo_analysis/Figure"
-  
-  G_grid  <- 2:6      # candidate cluster counts
+
+  G_grid  <- 1:6      # candidate cluster counts
 
   dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
-  
+
   ## Each method's fitting script saves its model under a different object name.
   model_object <- c(
     SMESH    = "SMESH_model",
     ANCOMBC2 = "ANCOMBC2_model",
     LinDA    = "LinDA_model",
-    MaAsLin3 = "MaAsLin2_model"   # legacy object name, kept for the saved files
+    MaAsLin3 = "MaAsLin2_model"   # the object name in the saved files
   )
-  
+
   ## Label used in the figures -> object name inside the .Rdata files.
   gic_methods <- c(
     "SMESH-PALM"     = "SMESH",
@@ -50,68 +56,77 @@
     "SMESH-LinDA"    = "LinDA",
     "SMESH-MaAsLin3" = "MaAsLin3"
   )
-  
-  #' Load one fit: `Model<G>_<method>_s<s>.Rdata`.
+
+  #' Load one fit: `Model<G>_<method>_s<s>.Rdata` (s = 100 is the all-data fit).
   load_fit <- function(method, G, s) {
     f <- file.path(loso_dir, paste0("Model", G, "_", method, "_s", s, ".Rdata"))
     e <- new.env()
     load(f, envir = e)
     get(model_object[[method]], envir = e)
   }
-  
-  #' Load the `tab` (cluster / study) saved by the SKM and SHC scripts.
+
+  #' Load the `tab` (cluster / study) that Analysis/4_real_data_analysis.R saves
+  #' for SKM and SHC.
   load_tab <- function(method, G, s) {
     f <- file.path(loso_dir, paste0("Model", G, "_", method, "_s", s, ".Rdata"))
     e <- new.env()
     load(f, envir = e)
     setNames(e$tab$cluster, e$tab$study)
   }
-  
+
   #' Hard cluster assignment, named by study.
   cluster_vec <- function(model) {
     setNames(apply(model$disease$W, 1, which.max), rownames(model$disease$W))
   }
-  
-  #' The G with the smallest GIC among the candidates (the smaller G on a tie),
-  #' which is how smesh.summary() chooses G.
+
+  #' The G with the smallest GIC over the candidates (the smaller G on a tie).
+  #' Every fit must be an EBIC fit (support.ic = "EBIC" in
+  #' Analysis/4_real_data_analysis.R), whose GIC is the one compared across G.
   #'
-  #' The saved GIC already carries the parsimony margin for the number of
-  #' clusters, so nothing is added here.  Panels B and C share this function,
-  #' so the G a fit is read at and the G drawn for it cannot drift apart.
+  #' Panels A, B and C share this function, so the G a fit is read at and the
+  #' G drawn for it cannot drift apart.
   select_G <- function(method, s, G_grid. = G_grid) {
-    gic <- vapply(G_grid., function(g) load_fit(method, g, s)$disease$gic, numeric(1))
+    gic <- vapply(G_grid., function(g) {
+      d <- load_fit(method, g, s)$disease
+      if (!identical(d$support.ic, "EBIC"))
+        stop(method, " at G = ", g, ", s = ", s, " is not an EBIC fit; refit it with ",
+             "Analysis/4_real_data_analysis.R")
+      d$gic
+    }, numeric(1))
     G_grid.[which.min(gic)]
   }
-  
-  
+
+
   # =============================================================================
   #  Panel A - cluster-level effects, method by method
   # =============================================================================
-  
+
   load(file.path(data_dir, "Summary_stat_SMESH.Rdata"))   # summary_stat_meta_filter
-  
-  ## The panels compare methods at a common G, the one reported in the main text.
-  G <- 2
-  
+
+  ## The panels compare methods at a common G, the one SMESH-PALM selects on all
+  ## data and the main text reports.
+  G <- select_G("SMESH", 100)
+  message("Panel A: G = ", G, " (SMESH-PALM, all data)")
+
   SMESH_model    <- load_fit("SMESH",    G, 100)
   ANCOMBC2_model <- load_fit("ANCOMBC2", G, 100)
   LinDA_model    <- load_fit("LinDA",    G, 100)
   MaAsLin2_model <- load_fit("MaAsLin3", G, 100)
-  
+
   SHC_tab <- load_tab("SHC", G, 100)
   SKM_tab <- load_tab("SKM", G, 100)
-  
-  load(file.path(model_dir, "SHC_FE_G2.Rdata"));    SHC_detect <- detect.signal
-  load(file.path(model_dir, "SKMean_FE_G2.Rdata")); SKM_detect <- detect.signal
+
+  load(file.path(model_dir, sprintf("SHC_FE_G%d.Rdata", G)));    SHC_detect <- detect.signal
+  load(file.path(model_dir, sprintf("SKMean_FE_G%d.Rdata", G))); SKM_detect <- detect.signal
   load(file.path(model_dir, "Melody_model.Rdata"))  # Melody_mod
-  
+
   W           <- round(SMESH_model$disease$W)
   feature.ID  <- rownames(SMESH_model$disease$mu)
   ref_cluster <- cluster_vec(SMESH_model)
-  
+
   stats <- summary_stat_matrices(summary_stat_meta_filter, feature.ID)
   beta  <- mask_unobserved_clusters(SMESH_model$disease$mu, W, stats$est)
-  
+
   ## ---- display order (same rule as the main figure) --------------------------
   cluster_order <- order_clusters_by_selection(beta)
   ## Same feature subset as the main figure: only the selected signatures drive
@@ -120,7 +135,7 @@
   study_order   <- order_studies_within_clusters(stats$est[sel_rows(beta), ],
                                                  W, cluster_order)
   species_lst   <- build_signature_groups(beta, cluster_order)
-  
+
   ## Each row block: the effect matrix, and its columns in reference display
   ## order so the blocks line up cluster-for-cluster with SMESH-PALM.
   meta_panels <- list(
@@ -131,7 +146,7 @@
     list(label = "SKM+FE",         AA = SKM_detect,                cl = SKM_tab),
     list(label = "SHC+FE",         AA = SHC_detect,                cl = SHC_tab)
   )
-  
+
   g_A_lst <- lapply(meta_panels, function(p) {
     cols <- tag_cols_in_ref_order(ref_cluster, p$cl, cluster_order)
     plot.single.study.heatmap.meta(
@@ -145,7 +160,7 @@
       text         = FALSE
     )
   })
-  
+
   ## Melody fits one pooled model, so it contributes a single row.
   melody_mat <- matrix(Melody_mod$disease$coef, ncol = 1,
                        dimnames = list(names(Melody_mod$disease$coef), "1"))
@@ -161,18 +176,17 @@
       text         = FALSE
     )
   ))
-  
+
   g_A <- ggpubr::ggarrange(plotlist = g_A_lst, ncol = 1)
-  
+
   ggsave(
     filename = file.path(fig_dir, "SFig6_A.png"),
     plot = g_A,
-    ## ggarrange splits the height evenly, so the 7th row needs proportionally
-    ## more canvas to keep the blocks the same size as before.
+    ## ggarrange gives each of the seven rows an equal share of the height.
     width = 700, height = 292, units = "mm", dpi = 300
   )
-  
-  
+
+
   # =============================================================================
   #  Number of clusters each fit selects
   # =============================================================================
@@ -182,7 +196,7 @@
   study_id <- names(summary_stat_meta_filter)
   runs     <- c(seq_along(study_id), 100)   # leave-one-context-out runs, then all data
 
-  ## G_sel[run, method]: the G with the smallest GIC for that fit.
+  ## G_sel[run, method]: the G with the smallest GIC of that fit.
   G_sel <- vapply(gic_methods, function(m) {
     vapply(runs, function(s) select_G(m, s), numeric(1))
   }, numeric(length(runs)))
@@ -201,10 +215,14 @@
     )
   }))
 
-  ## SKM and SHC take G as given rather than selecting it.
-  G_tab <- bind_rows(G_tab, expand_grid(
-    Method = c("SKM+FE", "SHC+FE"),
-    tibble(G = 1, type = ifelse(runs == 100, "ALL", "LOCO"))
+  ## SKM and SHC choose G by the gap statistic with the one-standard-error rule
+  ## (Analysis/7_skm_shc_gap.R), on the same runs.
+  load(file.path(model_dir, "SKM_SHC_gap.Rdata"))   # gap_G
+  stopifnot(setequal(gap_G$s, runs), all(table(gap_G$method) == length(runs)))
+  G_tab <- bind_rows(G_tab, tibble(
+    Method = paste0(gap_G$method, "+FE"),
+    G      = gap_G$G,
+    type   = ifelse(gap_G$s == 100, "ALL", "LOCO")
   ))
 
   method_order_B <- c(names(gic_methods), "SKM+FE", "SHC+FE")
@@ -290,7 +308,7 @@
     list(
       metric_box("retain",    "Retention"),
       metric_box("stability", "Stability"),
-      ## ARI is bounded by [-1, 1], not [0, 1].
+      ## ARI can be negative; the axis then extends below 0.
       metric_box("ari",       "ARI", y_lim = range(c(0, 1, res$ari)))
     ),
     nrow = 1
@@ -301,26 +319,27 @@
     plot = g_C,
     width = 250, height = 100, units = "mm", dpi = 300
   )
-  
-  
+
+
   # =============================================================================
   #  Panel D - sensitivity to the feature filter and to taxonomic level
   # =============================================================================
-  #  Both panels re-run the whole pipeline on a perturbed version of the input
-  #  data and ask how much of the primary result survives:
+  #  Each half compares the primary result with the whole pipeline run on a
+  #  perturbed version of the input data (Analysis/5_gmrepo_sensitivity.R, G = 2):
   #
-  #    left   feature filter   species estimable in > 8 diseases (primary)
-  #                            vs > 4 diseases (relaxed); the two counts in the
-  #                            panel title are read from the data
+  #    left   feature filter   species with prevalence above 10% in some project
+  #                            of more than 8 diseases (primary) vs more than 3
+  #                            (relaxed); the two counts in the panel title are
+  #                            read from the data
   #    right  taxonomic level  species (primary) vs genus, aggregating species
   #                            counts by the NCBI lineage of their taxon id
   #
   #  The panel draws the adjusted Rand index between the perturbed and primary
   #  context clusterings.  The Jaccard overlap of the selected signatures is
-  #  computed alongside and written to CSV; it is restricted to features
-  #  estimable under BOTH settings, otherwise it would partly re-measure the
-  #  perturbation itself, since a feature one setting cannot estimate can never
-  #  be recovered there.
+  #  computed alongside and printed; it is restricted to features estimable
+  #  under BOTH settings, otherwise it would partly re-measure the perturbation
+  #  itself, since a feature one setting cannot estimate can never be recovered
+  #  there.
 
   sens_dir <- "./GMrepo_analysis/Sensitivity"
 
@@ -337,7 +356,7 @@
     e <- new.env(); load(file, envir = e); e
   }
 
-  ## The primary species-level fits at G = 2, already loaded for Panel A.
+  ## The primary species-level fits at the Panel A G, already loaded there.
   primary_mu <- list(
     "SMESH-PALM"     = SMESH_model$disease$mu,
     "SMESH-ANCOMBC2" = ANCOMBC2_model$disease$mu,
@@ -409,9 +428,16 @@
   }
 
   ## ---- inputs for both halves of the panel ------------------------------------
-  filter_file <- file.path(sens_dir, "res_species_X4_G2.Rdata")
+  filter_file <- file.path(sens_dir, "res_species_X3_G2.Rdata")
   genus_file  <- file.path(sens_dir, "res_genus_G2.Rdata")
   stopifnot(file.exists(filter_file), file.exists(genus_file))
+  ## The sensitivity analyses are fitted at a fixed G (Analysis/5_gmrepo_sensitivity.R),
+  ## which must be the G of the primary fits they are compared with.
+  for (f in c(filter_file, genus_file)) {
+    if (load_all(f)$G != G)
+      stop(f, " is fitted at G = ", load_all(f)$G, ", the primary fits at G = ", G,
+           "; refit the sensitivity analyses at G = ", G)
+  }
 
   tested_primary <- tested_of(summary_stat_meta_filter)
 
@@ -442,12 +468,12 @@
   print(bind_rows(mutate(tab_filter, comparison = "feature filter"),
                   mutate(tab_genus,  comparison = "taxonomy")))
 
-  ## Only the clustering-agreement metric is drawn; the signature overlap is kept
-  ## in the CSV for the text.
+  ## Only the clustering agreement is drawn; the signature overlap is printed
+  ## above.
   g_D <- patchwork::wrap_plots(
     list(
-      ## Two-line titles; `atop` stacks them and the theme's bold face applies to
-      ## both, so K comes out bold-italic as in the requested layout.
+      ## Two-line titles: `atop` stacks the lines and the theme's bold face
+      ## applies to both, so K is bold italic.
       sens_bar(tab_filter, "ari",
                bquote(atop("Feature-filtering sensitivity",
                            italic(K) ~ .(paste0("= ", length(tested_primary), " versus")) ~
@@ -466,8 +492,3 @@
     plot = g_D,
     width = 300, height = 75, units = "mm", dpi = 300
   )
-
-  # write.csv(bind_rows(mutate(tab_filter, comparison = "feature filter (X>8 vs X>4)"),
-  #                     mutate(tab_genus,  comparison = "taxonomy (species vs genus)")),
-  #           file.path(fig_dir, "SFig6_D_sensitivity.csv"), row.names = FALSE)
-
