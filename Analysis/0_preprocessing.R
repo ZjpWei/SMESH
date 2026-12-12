@@ -1441,7 +1441,7 @@ if (run_part("HGMT")) local({
 # ============================================================================
 #  Raw input (Data/CRC/):
 #    sequence/             per-study SRA and ENA run tables, for the read count
-#    metadata/             per-study sample metadata (17 studies)
+#    metadata/             per-study sample metadata (12 studies)
 #    metaphlan4_profiles/  per-study MetaPhlAn 4 relative-abundance profiles
 #
 #  Output:

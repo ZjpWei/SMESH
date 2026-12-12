@@ -39,6 +39,14 @@ SMESH/
     └── Figure/             the assembled figures and supplementary tables
 ```
 
+## Data
+
+`Data/` holds the raw inputs of the three applications. For the colorectal neoplasia
+application, the source repository (Piccinno et al., 2025) includes 17 studies; `Data/CRC/`
+holds only the 12 studies that form at least one context, i.e. a study × stage stratum with at
+least 10 cases and 10 controls. The other five studies form no context, so leaving them out
+changes none of the outputs.
+
 ## References
 
 * Wei Z, Chen G, Tang ZZ. Structure-learning meta-analysis resolves cross-context heterogeneity in microbiome associations.

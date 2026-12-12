@@ -184,14 +184,14 @@
     geom_line(linewidth = 0.8, position = position_dodge(width = 0.4)) +
     geom_point(size = 1.5, position = position_dodge(width = 0.4)) +
     geom_errorbar(
-      aes(ymin = pmax(mean_P - sd_P, 0.4), ymax = pmin(mean_P + sd_P, 1)),
+      aes(ymin = pmax(mean_P - sd_P, 0.2), ymax = pmin(mean_P + sd_P, 1)),
       width = 0.15,
       position = position_dodge(width = 0.4)
     ) +
     facet_grid(~scenario) +
     scale_y_continuous(
-      limits = c(0.4, 1),
-      breaks = c(0.4, 0.6, 0.8, 1.0),
+      limits = c(0.2, 1),
+      breaks = c(0.2, 0.4, 0.6, 0.8, 1.0),
       labels = scales::number_format(accuracy = 0.01)
     ) +
     xlab("Proportion of true signatures") +
