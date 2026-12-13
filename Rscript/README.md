@@ -23,7 +23,3 @@ Each figure and supplementary table of *Structure-learning meta-analysis resolve
 | `FigureS3.R` | Pan-disease stability: (A) cluster-level effects by method; (B) number of clusters selected with all data and in each leave-one-context-out (LOCO) refit; (C) retention, stability and ARI of the LOCO refits; (D) the filtering and taxonomy sensitivity analyses | `GMrepo_analysis/Figure/SFig6_{A,B,C,D}.png` |
 | `FigureS4.R` | Pan-tumor stability: panels A to C as above | `HGMT_analysis/Figure/SFig6_{A,B,C}.png` |
 | `FigureS5.R` | Colorectal neoplasia stability: panels A to C as above | `CRC_analysis/Figure/SFig6_{A,B,C}.png` |
-
-In panel C every fit is read at the number of clusters it selects itself: the all-data fit at
-its own G and each LOCO refit at its own G, the values drawn in panel B. A refit is compared
-with the all-data fit of the same method on the contexts both contain.
