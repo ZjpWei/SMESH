@@ -20,7 +20,7 @@ The project holds three real-data applications and two simulation studies:
 |---|---|---|
 | **Pan-disease** | 12 diseases, 29 datasets | 235 species |
 | **Pan-tumor** | 11 tumour types, 24 datasets | 149 genera |
-| **Colorectal neoplasia** | 26 study × stage strata | 273 species |
+| **Colorectal neoplasia** | 26 studies (project × stage strata) | 273 species |
 
 ---
 
@@ -43,7 +43,7 @@ SMESH/
 
 `Data/` holds the raw inputs of the three applications. For the colorectal neoplasia
 application, the source repository (Piccinno et al., 2025) includes 17 projects; `Data/CRC/`
-holds only the 12 projects that form at least one context, i.e. a study × stage stratum with at
+holds only the 12 projects that form at least one context, i.e. a project × stage stratum with at
 least 10 cases and 10 controls. The other five studies form no context, so leaving them out
 changes none of the outputs.
 
