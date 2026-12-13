@@ -19,7 +19,7 @@
 #      samples whose pseudo-counts total less than 2,000; PART 2, step 4);
 #    - a study is kept if it has at least 10 cases and 10 controls;
 #    - relative abundances are converted to depth-scaled pseudo-counts
-#      (relative abundance x number of sequencing reads);
+#      (relative abundance as a proportion x number of sequencing reads);
 #    - a control sample enters one comparison only:
 #        pan-disease  a project's controls are divided between its diseases, by
 #                     participant (PART 1, step 3d of section A; seed 20262026)
@@ -1098,7 +1098,7 @@ saveRDS(cluster,             file.path(out_dir, "cluster_genus.rds"))
 #    2. per project: read the genus profiles and metadata; keep one stool
 #       profile per participant and only the clinical case and control samples
 #       (`drop_runs`); convert relative abundance (%) to depth-scaled
-#       pseudo-counts (% x reads); form one case-control comparison per
+#       pseudo-counts (% / 100 x reads); form one case-control comparison per
 #       analysed tumour type (`tumour_types`, `shared_control_rule`)
 #    3. keep comparisons with at least 10 cases and 10 controls
 #    4. remove samples whose pseudo-counts total less than 2,000
@@ -1264,9 +1264,9 @@ if (run_part("HGMT")) local({
       column_to_rownames("Run.ID") %>%
       as.matrix()
 
-    ## ---- relative abundance (%) x read depth -> depth-scaled pseudo-counts
+    ## ---- relative abundance (%) / 100 x read depth -> depth-scaled pseudo-counts
     shared_ID <- intersect(rownames(genus_mat), rownames(seqdat))
-    genus_mat <- genus_mat[shared_ID, ] * seqdat[shared_ID, "depth"]
+    genus_mat <- genus_mat[shared_ID, ] / 100 * seqdat[shared_ID, "depth"]
     meta_sub  <- meta_sub[meta_sub$`Run ID` %in% shared_ID, ]
 
     ## ---- one case-control comparison per tumour phenotype

@@ -38,13 +38,6 @@
 #    result_mat  one row: the selected G, its GIC, G_hat, ARI and study-wise
 #                precision, recall and F1, overall and by sharing type, with
 #                the numbers of studies averaged (see score_fit())
-#    selected    the cluster-level effects and the assignment of the studies
-#                of the selected fit, so the scores can be recomputed without
-#                refitting, and the GIC of every candidate G (gic_path)
-#    truth       true clusters, true active cluster sets and the features
-#                each study can estimate
-#    failed      studies whose summary statistics could not be computed (they
-#                enter SMESH with no estimates)
 # ============================================================================
 
   rm(list = ls())
@@ -105,13 +98,11 @@
     list(est = m, stderr = m, n = n)
   }
 
-  ## A study whose fit fails contributes no estimate; its name is kept in `failed`.
-  failed <- character(0)
+  ## A study whose fit fails contributes no estimate; its error is reported.
   attempt <- function(d, expr) {
     out <- try(expr, silent = TRUE)
     if (inherits(out, "try-error")) {
       message(d, ": ", conditionMessage(attr(out, "condition")))
-      failed <<- c(failed, d)
       return(NULL)
     }
     out
@@ -225,8 +216,6 @@
 
   result_mat <- fit$result
   rownames(result_mat) <- NULL
-  selected <- fit$fit
-  truth <- list(cluster = sim$cluster, active = sim$active, evaluable = evaluable)
 
-  save(result_mat, selected, truth, failed, file = data.loc)
+  save(result_mat, file = data.loc)
   message("written: ", data.loc)

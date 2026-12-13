@@ -35,11 +35,6 @@
 #    result_mat  one row per method: G, GIC, G_hat, ARI and
 #                study-wise precision, recall and F1, overall and by sharing
 #                type, with the numbers of studies averaged (see score_fit())
-#    selected    per method the cluster-level effects and the assignment of
-#                the studies, so the scores can be recomputed without
-#                refitting
-#    truth       true clusters, true active cluster sets and the features
-#                each study can estimate
 # ============================================================================
 
   rm(list = ls())
@@ -96,7 +91,7 @@
                                              covariate.interest = ci,
                                              correct = "tune")
 
-  result <- list(); selected <- list()
+  result <- list()
 
 
 # ============================================================================
@@ -104,8 +99,7 @@
 # ============================================================================
 
   fit <- smesh_score(summary.stat.obj, sim, evaluable, "SMESH", G = G)
-  result$SMESH   <- fit$result
-  selected$SMESH <- fit$fit
+  result$SMESH <- fit$result
 
 
 # ============================================================================
@@ -141,8 +135,7 @@
     cl <- clusterings[[m]]
     E  <- fe_effects(summary.stat.obj, cl)
     a  <- setNames(as.character(cl), names(cl))
-    result[[m]]   <- cbind(method = m, G = G, gic = NA_real_, score_fit(E, a, sim, evaluable))
-    selected[[m]] <- list(effects = E, assign = a)
+    result[[m]] <- cbind(method = m, G = G, gic = NA_real_, score_fit(E, a, sim, evaluable))
   }
 
 
@@ -167,8 +160,7 @@
   sc <- score_fit(E, a, sim, evaluable)
   sc[grepl("_het$", names(sc))] <- NA
   sc$ARI <- NA
-  result$Melody   <- cbind(method = "Melody", G = NA_real_, gic = NA_real_, sc)
-  selected$Melody <- list(effects = E, assign = a)
+  result$Melody <- cbind(method = "Melody", G = NA_real_, gic = NA_real_, sc)
 
 
 # ============================================================================
@@ -177,7 +169,6 @@
 
   result_mat <- do.call(rbind, result)
   rownames(result_mat) <- NULL
-  truth <- list(cluster = sim$cluster, active = sim$active, evaluable = evaluable)
 
-  save(result_mat, selected, truth, file = data.loc)
+  save(result_mat, file = data.loc)
   message("written: ", data.loc)
