@@ -1,6 +1,6 @@
 # SMESH — figure and table scripts
 
-Each figure and supplementary table of *Structure-learning meta-analysis resolves cross-context heterogeneity in microbiome associations* is produced by a script in this folder. Run them from the project root after the pipeline in [`../Analysis/`](../Analysis).
+Each figure and supplementary figure of *Structure-learning meta-analysis resolves cross-context heterogeneity in microbiome associations* is produced by a script in this folder. Run them from the project root after the pipeline in [`../Analysis/`](../Analysis).
 
 ---
 
