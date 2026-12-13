@@ -49,28 +49,5 @@ l0-penalized selection of SMESH with one cluster. The two simulation scripts sha
 | `5_gmrepo_sensitivity.R taxonomy`, `5_gmrepo_sensitivity.R filtering` | pan-disease sensitivity: genus level; feature filter of more than 3 diseases (352 species) | `GMrepo_analysis/Sensitivity/res_genus_G2.Rdata`, `res_species_X3_G2.Rdata` |
 | `6_comparison_models.R` | comparison-method models at the selected G, all three applications | `<app>/Model/SKMean_FE_G<G>.Rdata`, `SHC_FE_G<G>.Rdata`, `Melody_model.Rdata` |
 | `7_skm_shc_gap.R <app>` | the number of clusters SKM and SHC choose themselves: gap statistic with the one-standard-error rule, all contexts and each leave-one-context-out run | `<app>/Model/SKM_SHC_gap.Rdata` |
-
-### Controls are used once
-
-The comparisons that enter one analysis never share a control sample, so their
-estimates are independent. `0_preprocessing.R` enforces this in each application:
-
-| Application | Rule | Seed |
-|---|---|---|
-| Pan-disease | A project's controls are divided evenly between its diseases, by participant: all runs of a participant go to one disease. If that would leave fewer than 10 controls per disease, the disease with the fewest cases is dropped from that project. The allocation is written to `GMrepo_analysis/Data/control_allocation.csv`. | 20262026 |
-| Pan-tumor | The one project with several tumour types (PRJNA626591) contributes a single comparison: glioma and meningioma are analysed together as "Brain Tumor". | – |
-| Colorectal | A study's controls are divided between its stage strata in proportion to the number of cases. | 20252025 |
-
-### Filter first, then the summary statistics
-
-One rule holds in all three applications and for every method. The analysis features are
-decided first, from prevalence alone: a feature is kept if its prevalence is above 10% in at
-least one dataset of a context, in at least X contexts. Every count table is reduced to
-them; only then does `3_summary_statistics.R` run the association methods, so all of them
-see the same features and the same samples.
-
-| Application | Analysis features | Decided by |
-|---|---|---|
-| Pan-disease | species, X = 9 of 12 diseases (235 species) | `3_summary_statistics.R` |
 | Pan-tumor | genera, X = 5 of 11 tumour types (149 genera) | `0_preprocessing.R` |
 | Colorectal | species, X = 23 of 26 strata, each stratum one study (273 species) | `0_preprocessing.R` |
