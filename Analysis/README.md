@@ -97,12 +97,3 @@ every run, and ANCOM-BC2, MaAsLin3 and LinDA fit a participant random intercept.
 The cells of `3_summary_statistics.R` (one application, one method) are independent and can
 be run in any order or side by side. The pan-disease sensitivity analyses in
 `5_gmrepo_sensitivity.R` follow the same rule with their own feature sets.
-
-### Model fits run as cluster jobs
-
-`4_real_data_analysis.R` makes one fit per call, so the leave-one-context-out fits run as
-cluster jobs. The four SMESH fits of each sensitivity analysis can be made the same way, one
-per call with `fit <input>`, which writes them to `GMrepo_analysis/GMrepo_sens/`. Without its
-fit checkpoint (`GMrepo_analysis/Sensitivity/res_*_smesh_fits.Rdata`),
-`5_gmrepo_sensitivity.R` reads the fits from there when they exist and makes them itself
-otherwise.
