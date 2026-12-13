@@ -82,13 +82,15 @@
 #    metadata_list.rds, abundance_list.rds
 #                            the parsed download of step 0, read by section A
 #    GMrepo_project_summary.xlsx
-#                            one row per project-disease pair of the download
+#                            one row per project-disease pair of the analysed
+#                            projects
 #    metadata_list_final.rds metadata of the studies kept in section A
 #    confounder_test_report.xlsx, confounder_report_after_imputation.xlsx
 #                            the covariate reports of section B
 #
 #  Steps
-#    0.  parse the GMrepo download into one object per project-disease pair
+#    0.  parse the GMrepo download into one object per project-disease pair of
+#        the analysed projects (`projects`)
 #    A.  keep the shotgun metagenomic studies of the 12 diseases in the analysed
 #        projects (`projects`) with at least 10 cases, 10 controls and 100
 #        prevalent species; remove samples with fewer than 2,000 reads; divide a
@@ -115,6 +117,13 @@ Dis_lst <- c("Arthritis, Rheumatoid",
              "Fatigue Syndrome, Chronic",
              "Irritable Bowel Syndrome",
              "Non-alcoholic Fatty Liver Disease")
+
+## The 25 analysed projects.
+projects <- c("PRJEB37924", "PRJEB42155", "PRJEB55534", "PRJEB65297", "PRJEB76677",
+              "PRJEB80379", "PRJNA1125836", "PRJNA356102", "PRJNA379741", "PRJNA398089",
+              "PRJNA429990", "PRJNA449784", "PRJNA521587", "PRJNA604850", "PRJNA634145",
+              "PRJNA686835", "PRJNA705217", "PRJNA751448", "PRJNA793776", "PRJNA813736",
+              "PRJNA878603", "PRJNA896336", "PRJNA938297", "PRJNA983946", "PRJNA993675")
 
 ## Raw files are read from `in_dir`; everything this part writes goes to `out_dir`.
 in_dir  <- "./Data/GMrepo"
@@ -199,7 +208,8 @@ local({
   health_meta_all <- fread(health_file, colClasses = "character", na.strings = "")
 
   ## ---------------------------------------------------------------------
-  ## 3. For each disease and project: metadata, abundance matrix, summary row
+  ## 3. For each disease and analysed project: metadata, abundance matrix,
+  ##    summary row
   ## ---------------------------------------------------------------------
 
   metadata_list  <- list()
@@ -220,9 +230,7 @@ local({
     case_meta <- fread(meta_path, colClasses = "character", na.strings = "")
     case_meta[, sample_group := "disease"]
 
-    projects <- unique(case_meta$project_id)
-
-    for (proj in projects) {
+    for (proj in intersect(unique(case_meta$project_id), projects)) {
 
       proj_case <- case_meta[project_id == proj]
       proj_ctrl <- health_meta_all[project_id == proj]
@@ -334,12 +342,6 @@ project_summary <- read.xlsx(file.path(out_dir, "GMrepo_project_summary.xlsx"))
 ## Keep the project-disease pairs of the analysed projects with shotgun
 ## metagenomic (species-level) data.
 ## ---------------------------------------------------------------------
-
-projects <- c("PRJEB37924", "PRJEB42155", "PRJEB55534", "PRJEB65297", "PRJEB76677",
-              "PRJEB80379", "PRJNA1125836", "PRJNA356102", "PRJNA379741", "PRJNA398089",
-              "PRJNA429990", "PRJNA449784", "PRJNA521587", "PRJNA604850", "PRJNA634145",
-              "PRJNA686835", "PRJNA705217", "PRJNA751448", "PRJNA793776", "PRJNA813736",
-              "PRJNA878603", "PRJNA896336", "PRJNA938297", "PRJNA983946", "PRJNA993675")
 
 keep_summary <- project_summary %>%
   dplyr::filter(disease_name %in% Dis_lst,
