@@ -505,13 +505,13 @@ plot.single.study.heatmap.ref <- function(x, species_lst, cluster_cols,
 
   df.plot <- df.plot %>%
     mutate(
-      lp = -log10(pmax(qval, .Machine$double.xmin)),
-      ## qval == 1.1 (the "never observed" sentinel) gives lp < 0, which drops
-      ## the point entirely rather than drawing a misleading zero effect.
+      ## qval == 1.1 (the "never observed" sentinel) drops the point entirely
+      ## rather than drawing a misleading zero effect.  The categories match
+      ## the legend: q = 0.05 itself is drawn as "q-value >= 0.05".
       size_cat = case_when(
-        lp < 0            ~ NA_character_,
-        lp < -log10(0.05) ~ "q-value >= 0.05",
-        TRUE              ~ "q-value < 0.05"
+        qval > 1      ~ NA_character_,
+        qval >= 0.05  ~ "q-value >= 0.05",
+        TRUE          ~ "q-value < 0.05"
       )
     )
 

@@ -238,7 +238,9 @@
   #'   shared when it is selected in every cluster that can estimate it, and at
   #'   least two clusters can (one when there is a single cluster), the rule of
   #'   miMeta::signature_table(); otherwise a selected feature is context-
-  #'   dependent.  The truth uses the same definitions.
+  #'   dependent.  The truth is defined from the true clusters: a signature is
+  #'   all-cluster shared when it is active in every true cluster and
+  #'   context-dependent when it is active in some but not all.
   score_fit <- function(E, assign, sim, evaluable) {
 
     stopifnot(setequal(names(assign), names(sim$cluster)))
