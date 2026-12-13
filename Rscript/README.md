@@ -27,18 +27,3 @@ Each figure and supplementary table of *Structure-learning meta-analysis resolve
 In panel C every fit is read at the number of clusters it selects itself: the all-data fit at
 its own G and each LOCO refit at its own G, the values drawn in panel B. A refit is compared
 with the all-data fit of the same method on the contexts both contain.
-
-## Supplementary tables
-
-| Script | Purpose | Output |
-|---|---|---|
-| `Make_TableS1.R` | Study list, pan-disease: project, disease, group sizes, estimable taxa | `Figure/TableS1_pan_disease.{tex,csv}` |
-| `Make_TableS2.R` | Study list, pan-tumor | `Figure/TableS2_pan_tumor.{tex,csv}` |
-| `Make_TableS3.R` | Study list, colorectal neoplasia, by study and stage | `Figure/TableS3_colorectal.{tex,csv}` |
-| `Make_TableS4_S6.R` | SMESH-PALM cluster-level effect estimates, one tab per application | `Figure/TableS4_S6_SMESH_effects.xlsx` |
-
-## Checks
-
-| Script | Purpose | Output |
-|---|---|---|
-| `Check_cluster_covariates.R` | Association of the SMESH-PALM cluster membership with study covariates in each application, by permutation tests with Benjamini-Hochberg adjustment | `Figure/cluster_covariates.xlsx` |
