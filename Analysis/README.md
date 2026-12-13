@@ -74,26 +74,3 @@ see the same features and the same samples.
 | Pan-disease | species, X = 9 of 12 diseases (235 species) | `3_summary_statistics.R` |
 | Pan-tumor | genera, X = 5 of 11 tumour types (149 genera) | `0_preprocessing.R` |
 | Colorectal | species, X = 23 of 26 strata, each stratum one study (273 species) | `0_preprocessing.R` |
-
-A sample with no read in any analysis feature is removed for every method (two samples in
-the pan-disease application). PALM is given the sequencing depth of the table before the
-feature filter, and its shifts from the relative to the absolute scale are tuned jointly
-over all datasets of an application. Those shifts depend on the features PALM is given,
-which is why the features are fixed before it runs.
-
-Every method is given, for each dataset, the analysis features with prevalence above 10%
-there, and its own feature filters are switched off (PALM and Melody `prev.filter = 0`;
-ANCOM-BC2 `prv_cut = 0` and `lib_cut = 0`; LinDA `prev.filter`, `mean.abund.filter` and
-`max.abund.filter = 0`; MaAsLin3 `min_abundance`, `min_prevalence`, `zero_threshold` and
-`min_variance = 0`). ANCOM-BC2 fits the nonzero counts and reports the features that pass
-its pseudo-count sensitivity analysis, its check that an estimate does not depend on how the
-zeros are handled, so it can report fewer features in a dataset than the others. All five
-report absolute-abundance associations: PALM through its tuned shifts, ANCOM-BC2 and LinDA
-through their own bias correction, and MaAsLin3 with the median coefficient of the dataset
-subtracted (`subtract_median = TRUE`). Where a pan-disease dataset has several runs from one
-participant (`GMrepo_analysis/Data/cluster.rds`), PALM and Melody are given the participant of
-every run, and ANCOM-BC2, MaAsLin3 and LinDA fit a participant random intercept.
-
-The cells of `3_summary_statistics.R` (one application, one method) are independent and can
-be run in any order or side by side. The pan-disease sensitivity analyses in
-`5_gmrepo_sensitivity.R` follow the same rule with their own feature sets.
