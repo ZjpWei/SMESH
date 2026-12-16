@@ -34,13 +34,6 @@ remotes::install_github("ZjpWei/PALM_package@Package_v2")
 remotes::install_github("ZjpWei/miMeta@Package(v2.1.0)")
 remotes::install_github("mengyu-he/MIDASim")
 ```
-
-SMESH is fitted with `miMeta::smesh.summary()` through [`../utility/smesh_miMeta.R`](../utility/smesh_miMeta.R),
-which saves each fit in the layout the figure scripts read. The same file holds `fe_fit()`, the
-fixed-effect meta-analysis of the comparison methods (True-cluster FE, SKM + FE, SHC + FE): the
-l0-penalized selection of SMESH with one cluster. The two simulation scripts share
-[`../utility/simulation.R`](../utility/simulation.R), and `ancombc.R` wraps ANCOM-BC2.
-
 ---
 
 ## The pipeline
