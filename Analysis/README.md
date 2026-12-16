@@ -3,7 +3,7 @@
 Code for the analyses in *Structure-learning meta-analysis resolves cross-context heterogeneity in microbiome associations*.
 
 This folder contains the pipeline: data preprocessing, the simulation studies, and the
-real-data model fits. Scripts that draw the figures and build the supplementary tables live
+real-data model fits. Scripts that draw the figures live
 in [`../Rscript/`](../Rscript).
 
 ---
