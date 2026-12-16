@@ -18,7 +18,7 @@ The project holds three real-data applications and two simulation studies:
 
 | Application | Contexts | Taxa |
 |---|---|---|
-| **Pan-disease** | 12 diseases, 29 datasets | 235 species |
+| **Pan-disease** | 12 diseases, 27 datasets | 234 species |
 | **Pan-tumor** | 11 tumour types, 24 datasets | 149 genera |
 | **Colorectal neoplasia** | 26 studies (project × stage strata) | 273 species |
 
