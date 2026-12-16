@@ -17,12 +17,14 @@
 #  Rules common to the three applications
 #    - samples with fewer than 2,000 sequencing reads are removed (pan-tumor:
 #      samples whose pseudo-counts total less than 2,000; PART 2, step 4);
-#    - a study is kept if it has at least 10 cases and 10 controls;
+#    - a study is kept if it has at least 10 cases and 10 controls (pan-disease:
+#      10 distinct specimens in each group, a specimen sequenced in several runs
+#      counting once; PART 1, section A);
 #    - relative abundances are converted to depth-scaled pseudo-counts
 #      (relative abundance as a proportion x number of sequencing reads);
 #    - a control sample enters one comparison only:
 #        pan-disease  a project's controls are divided between its diseases, by
-#                     participant (PART 1, step 3d of section A; seed 20262026)
+#                     participant (PART 1, step 3f of section A; seed 20262026)
 #        pan-tumor    the one project that compares several tumour types with a
 #                     single control group contributes one comparison
 #                     (PART 2, `shared_control_rule`)
@@ -79,10 +81,12 @@
 #                            a participant contributes several samples
 #    *_genus.rds             the same four objects at genus level
 #    control_allocation.csv  the disease each shared control is assigned to
+#    sample_flow.csv         project-disease pairs, runs and specimens left after
+#                            each step of section A, and the number removed
 #    metadata_list.rds, abundance_list.rds
 #                            the parsed download of step 0, read by section A
 #    GMrepo_project_summary.xlsx
-#                            one row per project-disease pair of the analysed
+#                            one row per project-disease pair of the candidate
 #                            projects
 #    metadata_list_final.rds metadata of the studies kept in section A
 #    confounder_test_report.xlsx, confounder_report_after_imputation.xlsx
@@ -90,13 +94,15 @@
 #
 #  Steps
 #    0.  parse the GMrepo download into one object per project-disease pair of
-#        the analysed projects (`projects`)
-#    A.  keep the shotgun metagenomic studies of the 12 diseases in the analysed
-#        projects (`projects`) with at least 10 cases, 10 controls and 100
-#        prevalent species; remove samples with fewer than 2,000 reads; divide a
-#        project's controls between its diseases
-#    B.  test the candidate covariates case vs control, impute partial gaps, and
-#        convert relative abundance to depth-scaled pseudo-counts
+#        the candidate projects (`projects`)
+#    A.  keep the shotgun metagenomic studies of the 12 diseases in the candidate
+#        projects (`projects`) with at least 10 case and 10 control specimens and
+#        100 prevalent species; remove samples with fewer than 2,000 reads;
+#        remove the control runs of participants who also have case runs; divide
+#        a project's controls between its diseases
+#    B.  test the candidate covariates case vs control (age and sex in
+#        `per_participant_projects`: one value per participant), impute partial
+#        gaps, and convert relative abundance to depth-scaled pseudo-counts
 #    C.  assemble the inputs of the association models, at species and genus level
 #
 #  Species names are read from the lookup table; NCBI is contacted only for a
@@ -118,7 +124,7 @@ Dis_lst <- c("Arthritis, Rheumatoid",
              "Irritable Bowel Syndrome",
              "Non-alcoholic Fatty Liver Disease")
 
-## The 25 analysed projects.
+## The 25 candidate projects; section A applies the inclusion rules to them.
 projects <- c("PRJEB37924", "PRJEB42155", "PRJEB55534", "PRJEB65297", "PRJEB76677",
               "PRJEB80379", "PRJNA1125836", "PRJNA356102", "PRJNA379741", "PRJNA398089",
               "PRJNA429990", "PRJNA449784", "PRJNA521587", "PRJNA604850", "PRJNA634145",
@@ -339,7 +345,7 @@ abundance_list <- readRDS(file.path(out_dir, "abundance_list.rds"))
 project_summary <- read.xlsx(file.path(out_dir, "GMrepo_project_summary.xlsx"))
 
 ## ---------------------------------------------------------------------
-## Keep the project-disease pairs of the analysed projects with shotgun
+## Keep the project-disease pairs of the candidate projects with shotgun
 ## metagenomic (species-level) data.
 ## ---------------------------------------------------------------------
 
@@ -353,6 +359,24 @@ keep_keys <- paste0(keep_summary$project_id, "_", keep_summary$disease_mesh)
 
 metadata_list_mgx  <- metadata_list[keep_keys]
 abundance_list_mgx <- abundance_list[keep_keys]
+
+## ---------------------------------------------------------------------
+## Sample flow: after each step, the project-disease pairs, distinct runs and
+## distinct specimens (BioSamples, `sample_id`) left.  A control shared by the
+## diseases of a project is listed under each of them until step 3f, so runs and
+## specimens are counted once across pairs.
+## ---------------------------------------------------------------------
+
+sample_flow <- list()
+record_flow <- function(step, md_list) {
+  run_ids  <- unique(unlist(lapply(md_list, function(md) md$run_id)))
+  spec_ids <- unique(unlist(lapply(md_list, function(md) md$sample_id)))
+  sample_flow[[length(sample_flow) + 1]] <<- data.frame(
+    step = step, pairs = length(md_list), runs = length(run_ids),
+    specimens = length(spec_ids), stringsAsFactors = FALSE)
+}
+
+record_flow("Shotgun metagenomic project-disease pairs of the 12 diseases", metadata_list_mgx)
 
 ## ---------------------------------------------------------------------
 ## Species names.  Abundance columns are "taxon_<ncbi_taxon_id>"; names come
@@ -393,18 +417,24 @@ if (file.exists(lookup_path)) {
 }
 
 ## ---------------------------------------------------------------------
-## 1. Drop project-disease pairs without >= 10 case AND >= 10 control samples
+## 1. Drop project-disease pairs without >= 10 case AND >= 10 control specimens
+##    A specimen is a BioSample (`sample_id`): a specimen sequenced in several
+##    runs counts once.  The same rule is applied again after every step that
+##    removes runs.
 ## ---------------------------------------------------------------------
 
 min_group_n <- 10
 
-keep_summary2 <- keep_summary %>%
-  dplyr::filter(n_disease_samples >= min_group_n, n_health_samples >= min_group_n)
+n_specimens   <- function(md, group) length(unique(md$sample_id[md$sample_group == group]))
+group_size_ok <- function(md)
+  n_specimens(md, "disease") >= min_group_n && n_specimens(md, "health") >= min_group_n
 
-keep_keys2 <- paste0(keep_summary2$project_id, "_", keep_summary2$disease_mesh)
+keep_keys2 <- keep_keys[vapply(metadata_list_mgx, group_size_ok, logical(1))]
 
 metadata_list_f  <- metadata_list_mgx[keep_keys2]
 abundance_list_f <- abundance_list_mgx[keep_keys2]
+
+record_flow("At least 10 case and 10 control specimens", metadata_list_f)
 
 ## ---------------------------------------------------------------------
 ## 2. Drop species with zero prevalence, then drop project-disease pairs
@@ -433,6 +463,8 @@ final_keys <- names(abundance_list_f2)
 metadata_list_final  <- metadata_list_f[final_keys]
 abundance_list_final <- abundance_list_f2[final_keys]
 
+record_flow("At least 100 prevalent species", metadata_list_final)
+
 ## ---------------------------------------------------------------------
 ## 3b. Sequencing depth: nr_reads_sequenced, read as text in step 0, as a number
 ## ---------------------------------------------------------------------
@@ -443,8 +475,8 @@ for (key in names(metadata_list_final)) {
 }
 
 ## ---------------------------------------------------------------------
-## 3c. Remove runs with fewer than 2,000 reads, then apply the >= 10 cases /
-##     >= 10 controls rule again
+## 3c. Remove runs with fewer than 2,000 reads, then apply the >= 10 case /
+##     >= 10 control specimens rule again
 ## ---------------------------------------------------------------------
 
 depth_cut <- 2000
@@ -460,35 +492,20 @@ for (key in names(metadata_list_final)) {
   abd <- abundance_list_final[[key]]
   abundance_list_final[[key]] <- keep_rows(abd, which(abd$accession_id %in% md$run_id[ok]))
 }
-grp_ok <- vapply(metadata_list_final, function(md)
-  sum(md$sample_group == "disease") >= min_group_n &&
-    sum(md$sample_group == "health") >= min_group_n, logical(1))
+grp_ok <- vapply(metadata_list_final, group_size_ok, logical(1))
 metadata_list_final  <- metadata_list_final[grp_ok]
 abundance_list_final <- abundance_list_final[grp_ok]
 message("2,000-read filter: ", n_removed, " runs removed, ",
         sum(!grp_ok), " project-disease pairs dropped")
+record_flow("Runs with at least 2,000 reads", metadata_list_final)
 
 ## ---------------------------------------------------------------------
-## 3d. Controls shared between the diseases of one project
-##
-##     A project that studies several diseases has one control group, and each
-##     control is used for one disease only:
-##       - the controls are divided evenly between the project's diseases;
-##       - if a disease would get fewer than `min_group_n` controls, the
-##         disease with the fewest cases is left out and the other diseases
-##         divide the controls;
-##       - all samples of a participant go to the same disease, and a control
-##         participant who also has case samples goes to that disease, so no
-##         participant enters two comparisons.
-##     The division is random, with the seed set per project.
-##
-##     Participant of a sample: the subject ID in the project's SRA run table
+## 3d. Participant of each run: the subject ID in the project's SRA run table
 ##     (`subject_id_sources`), the participant named in GMrepo's sample
 ##     description (`description_subject`), or otherwise the sample accession
-##     (`sample_id`).  Step 4 of section C uses the same definition.
+##     (`sample_id`).  Steps 3e and 3f, section B and step 4 of section C use
+##     this definition.
 ## ---------------------------------------------------------------------
-
-control_split_seed <- 20262026
 
 subject_id_sources <- list(
   PRJNA993675 = list(file = "Project_meta/SraRunTable_PRJNA993675.csv", column = "subject"),
@@ -523,17 +540,66 @@ donor_of <- function(proj, run_ids, sample_ids) {
   d
 }
 
+project_of <- function(keys) sub("_[^_]+$", "", keys)
+
+## ---------------------------------------------------------------------
+## 3e. A participant is a case or a control, not both.  The control runs of a
+##     participant who also has case runs in the same project are removed (the
+##     case runs are kept), and the >= 10 case / >= 10 control specimens rule
+##     is applied again.
+## ---------------------------------------------------------------------
+
+removed_runs <- character(0)
+for (proj in unique(project_of(names(metadata_list_final)))) {
+  keys <- names(metadata_list_final)[project_of(names(metadata_list_final)) == proj]
+  case_donors <- unique(unlist(lapply(keys, function(key) {
+    md <- metadata_list_final[[key]]
+    donor_of(proj, md$run_id, md$sample_id)[md$sample_group == "disease"]
+  })))
+  for (key in keys) {
+    md   <- metadata_list_final[[key]]
+    drop <- md$sample_group == "health" &
+      donor_of(proj, md$run_id, md$sample_id) %in% case_donors
+    if (!any(drop)) next
+    removed_runs <- c(removed_runs, md$run_id[drop])
+    metadata_list_final[[key]]  <- keep_rows(md, which(!drop))
+    abd <- abundance_list_final[[key]]
+    abundance_list_final[[key]] <- keep_rows(abd, which(abd$accession_id %in% md$run_id[!drop]))
+  }
+}
+grp_ok <- vapply(metadata_list_final, group_size_ok, logical(1))
+metadata_list_final  <- metadata_list_final[grp_ok]
+abundance_list_final <- abundance_list_final[grp_ok]
+message("participants with case and control runs: ", length(unique(removed_runs)),
+        " control runs removed, ", sum(!grp_ok), " project-disease pairs dropped")
+record_flow("Control runs of participants with case runs removed", metadata_list_final)
+
+## ---------------------------------------------------------------------
+## 3f. Controls shared between the diseases of one project
+##
+##     A project that studies several diseases has one control group, and each
+##     control is used for one disease only:
+##       - the controls are divided evenly between the project's diseases;
+##       - if a disease would get fewer than `min_group_n` control specimens,
+##         the disease with the fewest cases is left out and the other diseases
+##         divide the controls;
+##       - all samples of a participant go to the same disease, so no
+##         participant enters two comparisons.
+##     The division is random, with the seed set per project.
+## ---------------------------------------------------------------------
+
+control_split_seed <- 20262026
+
 ## Divide participants into `k` groups holding as equal a number of runs as
 ## possible.  Participants are taken largest first (equal sizes in random order),
-## and each goes to the group with the fewest runs so far.  `fixed`
-## (participant -> group) pins the participants that must go to a given group.
+## and each goes to the group with the fewest runs so far.
 ## Returns participant -> group.
-split_donors <- function(donor, k, fixed = integer(0)) {
+split_donors <- function(donor, k) {
   size <- table(donor)
-  load <- vapply(seq_len(k), function(g) sum(size[names(fixed)[fixed == g]]), numeric(1))
-  free <- sample(setdiff(names(size), names(fixed)))
+  load <- numeric(k)
+  free <- sample(names(size))
   free <- free[order(-as.integer(size[free]), method = "radix")]   # stable: ties stay random
-  grp  <- fixed
+  grp  <- integer(0)
   for (d in free) {
     g <- which(load == min(load))
     g <- if (length(g) > 1) sample(g, 1) else g
@@ -543,7 +609,7 @@ split_donors <- function(donor, k, fixed = integer(0)) {
   grp
 }
 
-project_of_key  <- sub("_[^_]+$", "", names(metadata_list_final))
+project_of_key  <- project_of(names(metadata_list_final))
 shared_projects <- sort(names(which(table(project_of_key) > 1)))
 
 control_allocation <- list()
@@ -552,34 +618,31 @@ dropped_pairs      <- character(0)
 for (proj in shared_projects) {
   keys <- names(metadata_list_final)[project_of_key == proj]
 
-  ## every run of the project, with its participant
+  ## every run of the project, with its specimen and participant
   runs <- unique(do.call(rbind, lapply(keys, function(key) {
     md <- metadata_list_final[[key]]
-    data.frame(key = key, run_id = md$run_id, group = md$sample_group,
+    data.frame(key = key, run_id = md$run_id, specimen = md$sample_id, group = md$sample_group,
                donor = donor_of(proj, md$run_id, md$sample_id), stringsAsFactors = FALSE)
   })))
+  specimen_of <- setNames(runs$specimen, runs$run_id)
   ctrl   <- unique(runs[runs$group == "health", c("run_id", "donor")])
-  n_case <- vapply(keys, function(key) sum(runs$key == key & runs$group == "disease"), numeric(1))
+  n_case <- vapply(keys, function(key)
+    length(unique(runs$specimen[runs$key == key & runs$group == "disease"])), numeric(1))
+  ## distinct control specimens assigned to each disease
+  n_ctrl <- function(keys) vapply(keys, function(key)
+    length(unique(specimen_of[ctrl$run_id[ctrl$assigned == key]])), numeric(1))
 
   repeat {
     if (length(keys) == 1) {
       ctrl$assigned <- keys
       break
     }
-    ok <- nrow(ctrl) %/% length(keys) >= min_group_n
+    ok <- length(unique(specimen_of[ctrl$run_id])) %/% length(keys) >= min_group_n
     if (ok) {
-      ## control participants who also have case runs under one disease
-      case_keys <- lapply(split(runs$key[runs$group == "disease" & runs$key %in% keys],
-                                runs$donor[runs$group == "disease" & runs$key %in% keys]), unique)
-      pinned    <- case_keys[names(case_keys) %in% ctrl$donor]
-      if (any(lengths(pinned) > 1))
-        stop(proj, ": a control participant has case runs under several diseases: ",
-             paste(names(pinned)[lengths(pinned) > 1], collapse = ", "))
       set.seed(control_split_seed)
-      grp <- split_donors(ctrl$donor, length(keys),
-                          fixed = vapply(pinned, function(x) match(x, keys), integer(1)))
+      grp <- split_donors(ctrl$donor, length(keys))
       ctrl$assigned <- keys[grp[ctrl$donor]]
-      ok <- all(table(factor(ctrl$assigned, levels = keys)) >= min_group_n)
+      ok <- all(n_ctrl(keys) >= min_group_n)
     }
     if (ok) break
     drop          <- keys[which.min(n_case[keys])]
@@ -608,12 +671,19 @@ abundance_list_final <- abundance_list_final[names(metadata_list_final)]
 control_allocation   <- do.call(rbind, control_allocation)
 rownames(control_allocation) <- NULL
 
-## Every comparison still meets the group-size rule, no run is used twice, and
-## no participant enters two comparisons.
-stopifnot(all(vapply(metadata_list_final, function(md)
-  sum(md$sample_group == "disease") >= min_group_n &&
-    sum(md$sample_group == "health") >= min_group_n, logical(1))))
+record_flow("Shared controls divided; diseases whose share is under 10 control specimens dropped",
+            metadata_list_final)
+
+## Every comparison still meets the group-size rule, no run is used twice, no
+## participant enters two comparisons, and no participant is both a case and a
+## control.
+stopifnot(all(vapply(metadata_list_final, group_size_ok, logical(1))))
 stopifnot(!anyDuplicated(unlist(lapply(metadata_list_final, function(md) md$run_id))))
+for (key in names(metadata_list_final)) {
+  md <- metadata_list_final[[key]]
+  d  <- donor_of(project_of(key), md$run_id, md$sample_id)
+  stopifnot(!any(d[md$sample_group == "health"] %in% d[md$sample_group == "disease"]))
+}
 used <- do.call(rbind, lapply(
   names(metadata_list_final)[sub("_[^_]+$", "", names(metadata_list_final)) %in% shared_projects],
   function(key) {
@@ -633,6 +703,15 @@ message("shared controls: ", length(shared_projects), " projects split, ",
         "; ", length(metadata_list_final), " pairs remain")
 
 write.csv(control_allocation, file.path(out_dir, "control_allocation.csv"), row.names = FALSE)
+
+## Sample flow of section A.  Analysis/3_summary_statistics.R later removes the
+## samples with no read in any analysis species, and reports them.
+sample_flow <- do.call(rbind, sample_flow)
+sample_flow$pairs_removed     <- c(NA, -diff(sample_flow$pairs))
+sample_flow$runs_removed      <- c(NA, -diff(sample_flow$runs))
+sample_flow$specimens_removed <- c(NA, -diff(sample_flow$specimens))
+write.csv(sample_flow, file.path(out_dir, "sample_flow.csv"), row.names = FALSE)
+print(sample_flow, row.names = FALSE)
 
 ## ---------------------------------------------------------------------
 ## 4. Attach species names to the abundance data column names
@@ -700,6 +779,50 @@ cat("Confounders present anywhere in the final data:\n")
 cat(paste(" -", confounders_present), sep = "\n")
 
 ## ---------------------------------------------------------------------
+## 1b. One age and one sex per participant.  In the projects of
+##     `per_participant_projects` a participant contributes several runs, and
+##     the ages recorded with them can differ or be missing.  Every run of a
+##     participant gets the median of the ages recorded with that participant's
+##     runs, and the sex recorded with them (a participant has one).  The case
+##     vs. control tests of age and sex (step 2) use one row per participant,
+##     and a participant with no recorded age gets the median participant age
+##     of their group (cases or controls) in that comparison (step 5).
+## ---------------------------------------------------------------------
+
+per_participant_projects   <- "PRJNA398089"
+per_participant_covariates <- c("host_age", "sex")
+
+per_participant <- function(key) project_of(key) %in% per_participant_projects
+participants_of <- function(key, md) donor_of(project_of(key), md$run_id, md$sample_id)
+
+for (key in names(metadata_list_final)[per_participant(names(metadata_list_final))]) {
+  md    <- metadata_list_final[[key]]
+  d     <- participants_of(key, md)
+  age   <- suppressWarnings(as.numeric(md$host_age))
+  p_age <- tapply(age, d, function(x) if (all(is.na(x))) NA_real_ else median(x, na.rm = TRUE))
+  age   <- unname(p_age[d])
+  md$host_age <- if (is.character(md$host_age)) ifelse(is.na(age), NA_character_, as.character(age)) else age
+  sex   <- ifelse(is.na(md$sex) | md$sex == "", NA_character_, as.character(md$sex))
+  p_sex <- tapply(sex, d, function(x) unique(x[!is.na(x)]), simplify = FALSE)
+  if (any(lengths(p_sex) > 1))
+    stop(key, ": participants with more than one recorded sex: ",
+         paste(names(p_sex)[lengths(p_sex) > 1], collapse = ", "))
+  p_sex <- vapply(p_sex, function(x) if (length(x)) x else NA_character_, character(1))
+  md$sex <- unname(p_sex[d])
+  metadata_list_final[[key]] <- md
+}
+
+## The values a covariate is tested on, with their group: one per run, or one
+## per participant for age and sex in `per_participant_projects`.
+test_input <- function(key, md, col) {
+  if (col %in% per_participant_covariates && per_participant(key)) {
+    first <- !duplicated(participants_of(key, md))
+    return(list(values = md[[col]][first], group = md$sample_group[first]))
+  }
+  list(values = md[[col]], group = md$sample_group)
+}
+
+## ---------------------------------------------------------------------
 ## 2. Case vs. control test of each covariate, per project-disease pair
 ##    - continuous  -> Wilcoxon rank-sum test
 ##    - binary      -> Fisher's exact test (2x2)
@@ -746,10 +869,12 @@ test_confounder <- function(values, group, min_group_n) {
 
 confounder_test_results <- setNames(
   lapply(names(metadata_list_final), function(key) {
-    md    <- metadata_list_final[[key]]
-    group <- md$sample_group
+    md <- metadata_list_final[[key]]
     setNames(
-      lapply(confounders_present, function(col) test_confounder(md[[col]], group, min_group_n)),
+      lapply(confounders_present, function(col) {
+        x <- test_input(key, md, col)
+        test_confounder(x$values, x$group, min_group_n)
+      }),
       confounders_present
     )
   }),
@@ -814,6 +939,9 @@ write.xlsx(confounder_report, file.path(out_dir, "confounder_test_report.xlsx"))
 ## 5. Impute partially missing covariates (median for continuous, mode for
 ##    binary and categorical) and add a "<col>_imputed" missingness indicator.
 ##    Covariates that are entirely missing or complete are left as they are.
+##    Age in `per_participant_projects` (step 1b): a participant without a
+##    recorded age gets the median participant age of their group (cases or
+##    controls).
 ## ---------------------------------------------------------------------
 
 impute_confounder <- function(x) {
@@ -838,10 +966,32 @@ impute_confounder <- function(x) {
   list(imputed = x, missing_flag = as.integer(missing), method = method)
 }
 
+## `x` holds one value per participant (step 1b); `participant` and `group` are
+## those of each run.
+impute_by_group_median <- function(x, participant, group) {
+  missing <- is.na(x) | x == ""
+
+  if (length(x[!missing]) == 0 || !any(missing)) {
+    return(list(imputed = x, missing_flag = as.integer(missing), method = NA_character_))
+  }
+
+  first <- !duplicated(participant)
+  fill  <- tapply(suppressWarnings(as.numeric(x[first])), group[first], median, na.rm = TRUE)
+  stopifnot(!anyNA(fill[unique(group[missing])]))
+
+  x[missing] <- as.character(fill[group[missing]])
+  list(imputed = x, missing_flag = as.integer(missing), method = "group median, per participant")
+}
+
 imputation_info <- setNames(
   lapply(names(metadata_list_final), function(key) {
     md <- metadata_list_final[[key]]
-    setNames(lapply(confounders_present, function(col) impute_confounder(md[[col]])), confounders_present)
+    setNames(lapply(confounders_present, function(col) {
+      if (col == "host_age" && per_participant(key))
+        impute_by_group_median(md[[col]], participants_of(key, md), md$sample_group)
+      else
+        impute_confounder(md[[col]])
+    }), confounders_present)
   }),
   names(metadata_list_final)
 )
@@ -878,10 +1028,12 @@ test_missingness_association <- function(missing_flag, group) {
 
 confounder_test_results_imputed <- setNames(
   lapply(names(metadata_list_imputed), function(key) {
-    md    <- metadata_list_imputed[[key]]
-    group <- md$sample_group
+    md <- metadata_list_imputed[[key]]
     setNames(
-      lapply(confounders_present, function(col) test_confounder(md[[col]], group, min_group_n)),
+      lapply(confounders_present, function(col) {
+        x <- test_input(key, md, col)
+        test_confounder(x$values, x$group, min_group_n)
+      }),
       confounders_present
     )
   }),

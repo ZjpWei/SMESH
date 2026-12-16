@@ -54,12 +54,12 @@
 #      Rscript Analysis/5_gmrepo_sensitivity.R filtering fit SMESH
 #
 #  Panel D of Figure S3 uses the first two: the taxonomy check, and the
-#  filtering check at X = 3 (352 species).
+#  filtering check at X = 3 (345 species).
 #
 #  X, for the filtering check only, is the number of diseases a species must
 #  pass in more than (0 to 11, not the main analysis's 8; default 3).  The
-#  numbers of species kept are 584, 437, 389, 352, 326, 296, 278, 260, (235),
-#  203, 188 and 150 for X = 0, ..., 11.  Every output name of the filtering
+#  numbers of species kept are 580, 431, 382, 345, 319, 296, 273, 255, (234),
+#  202, 188 and 150 for X = 0, ..., 11.  Every output name of the filtering
 #  check carries X.
 #
 #  With `stats` the run stops once the summary statistics are written (the first
