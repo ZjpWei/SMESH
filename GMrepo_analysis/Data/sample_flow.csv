@@ -1,0 +1,7 @@
+"step","pairs","runs","specimens","pairs_removed","runs_removed","specimens_removed"
+"Shotgun metagenomic project-disease pairs of the 12 diseases",31,5566,5542,NA,NA,NA
+"At least 10 case and 10 control specimens",29,5518,5518,2,48,24
+"At least 100 prevalent species",29,5518,5518,0,0,0
+"Runs with at least 2,000 reads",29,5518,5518,0,0,0
+"Control runs of participants with case runs removed",29,5517,5517,0,1,1
+"Shared controls divided; diseases whose share is under 10 control specimens dropped",27,5424,5424,2,93,93
