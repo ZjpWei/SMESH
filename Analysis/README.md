@@ -31,7 +31,7 @@ Three are installed from source:
 
 ```r
 remotes::install_github("ZjpWei/PALM_package@Package_v2")
-remotes::install_github("ZjpWei/miMeta@Package(v2.1.0)")
+remotes::install_github("ZjpWei/miMeta@Package(2.1.0)")
 remotes::install_github("mengyu-he/MIDASim")
 ```
 ---
