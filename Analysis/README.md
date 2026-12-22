@@ -26,7 +26,7 @@ Three are installed from source:
 | Package | Purpose | Source |
 |---|---|---|
 | `PALM` (0.1.1) | per-study absolute-abundance association summaries | <https://github.com/ZjpWei/PALM_package>, release `Package_v2` |
-| `miMeta` (2.1.0) | SMESH (`smesh.summary()`), and Melody, the fixed-effect meta-analysis benchmark | <https://github.com/ZjpWei/miMeta>, release `Package(v2.1.0)` |
+| `miMeta` (2.1.0) | SMESH (`smesh.summary()`), and Melody, the fixed-effect meta-analysis benchmark | <https://github.com/ZjpWei/miMeta>, release `Package(2.1.0)` |
 | `MIDASim` | semi-synthetic count simulation | <https://github.com/mengyu-he/MIDASim> |
 
 ```r
